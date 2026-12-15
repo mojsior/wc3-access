@@ -1,6 +1,8 @@
-# WC3 Access 0.1
+# WC3 Access 0.2
 
-Screen reader access for the menus of Warcraft III (Battle.net version, Reforged 3.0.1.24371). Speech goes through Tolk, so it uses NVDA (or JAWS and others), or the Windows voice when no screen reader is running. No OCR: the mod reads the menus' own page code.
+Screen reader access for Warcraft III (Battle.net version, Reforged 3.0.1.24371): the menus, and matches with keys that work like Dawn of War Access and StarCraft II Access (scanner, status keys, Enter menus, camera and clicks). Speech goes through Tolk, so it uses NVDA (or JAWS and others), or the Windows voice when no screen reader is running. No OCR and no screenshots: the menus are read from their own page code, matches from the game's memory (read only, never written).
+
+WC3 Access is one program, `WC3 Access.exe`, that runs beside the game, as StarCraft II Access does. Start it before or after Warcraft III; it waits for the game, and its keys work only while the game is in front.
 
 ## Keys (in any menu)
 - **Up / Down**, or **Tab / Shift+Tab**: previous / next control. Each one is read with its type, value and position ("Water, slider, Medium, 16 of 24").
@@ -10,7 +12,7 @@ Screen reader access for the menus of Warcraft III (Battle.net version, Reforged
 - **F1**: help text (the tooltip) for the current control.
 - **F2**: read the whole screen.
 - **F3**: repeat the current control.
-- **Escape**: back, as in the game. On the main menu Escape exits the game, so the first press only warns; press it again within 2 seconds to exit.
+- **Escape**: back, as in the game. On the main menu Escape exits the game (the mod presses Exit), so the first press only warns; press it again within 2 seconds to exit.
 
 Keys held with Ctrl, Alt, Windows, Insert or Caps Lock pass through, so NVDA commands still work. The mod only takes these keys while Warcraft III is the active window and a menu with controls is on screen.
 
@@ -22,44 +24,118 @@ Buttons that share a label are read with the text of their own card, and a locke
 - Missions: "Graphics, dropdown, Classic", "Difficulty, dropdown, Normal", "Load, button", "Chapter One, The Defense of Strahnbrad, button".
 - Load Saved Game: the search field, the File Name and Date sort buttons, and each save ("QuickSave, 9/15/2026 8:37 PM, button").
 
+Options, Graphics tab: the three graphics modes are read as choices, "Classic, choice, not chosen", "Reforged, choice, chosen", "Definitive Edition, choice, not chosen". Enter chooses one ("Reforged, choice, chosen. Press Save to apply it"); then Save. Restart the game after saving a new mode. While the game is not in Reforged mode, the Video tab's Reforged-only settings (shadows, water, foliage, antialiasing, ...) say "unavailable, Requires Reforged Mode to be enabled".
+
 F2 reads only what is on top, so a panel opened over another screen is read on its own.
 
 Skirmish (Single Player, Custom Games):
 - Create Game: "Quick Filter, edit" (type to filter the maps), "Game Speed, slider, Fast", the advanced option checkboxes (Lock Teams, Random Races, ...), "Observers, dropdown", "Visibility, dropdown", then the folders ("Download, folder") and maps ("Booty Bay, map, 2 players, selected"), and Create.
 - Enter on a map selects it and reads its details: author, suggested players, map size, description. F1 on a map reads them again.
 - Lobby: each control in a player row starts with that player's name: "Computer (Normal), Race, dropdown, Random", "BouncyKnight, Color, dropdown, Blue", "BouncyKnight, Team, dropdown, Team 1". Left / Right change race, team, color and handicap; Enter opens the list. Colors are read by name, and colors another player has are "taken".
-- Player slots: "Team 2, Computer (Normal), player slot", "Team 0, Open Slot, player slot". Enter opens the slot's menu as a list: Computer (Easy), Computer (Normal), Computer (Insane), Close Slot, Open Slot, or on an open slot Add Computer and Close Slot. Up / Down, Enter picks, Escape closes it.
-- Start Game starts the match.
+- When the lobby opens it says the map and who is on each team: "Forestwalk. Team 1: you, Blue, Orc; 1 open slot".
+- Team names: "Team 2, team: Computer (Normal), Red, Random. Enter moves you to this team"; Enter does it and says "You are on Team 2".
+- Player slots, read as the slot and then its own dropdowns: "Computer (Normal), Red, Random, player slot. Enter changes or removes it", "open slot. Enter adds a computer or closes it", "closed slot. Enter opens it or adds a computer". Enter opens the slot's menu as a list: Computer (Easy), Computer (Normal), Computer (Insane), Close Slot, Open Slot, or on an open slot Add Computer and Close Slot. Up / Down, Enter picks, Escape closes it. What it did is said: "Computer (Normal) removed. The slot is open", "Computer added", "Now Computer (Insane)".
+- Start Game starts the match. On the loading screen the mod waits for the game ("Loaded. Press any key to start" when the game asks for a key) and says "In a match" only once you are in it. Alone against no one the game declares you victorious at once but goes on; the mod stays quiet about the map's start-up clean-up (creeps it removes are not "killed").
+
+## In a match
+
+When the match begins: "In a match. 12 bases. Control Page Down for the scanner." A base whose gold mine collapses keeps its number ("B1 of 9, yours, your main, its gold mine collapsed"), so the numbers never move during a match. Only what a sighted player sees is told, with Warcraft III's fog rules: units only while one of yours sees them; enemy buildings where you last saw them ("last seen") until you see that place again; trees once you have explored their ground; gold mines and neutral buildings (shops, the tavern) from the start, as the minimap shows their icons; hostile neutral buildings once seen. Every list, in every category and subcategory, runs from the nearest to your main to the farthest.
+
+Something not yours is told as you saw it last: a building upgraded in the fog keeps its old name until you look again, and a unit that walked into the fog stays where you lost it. End, [ and ], Ctrl+F6 and Ctrl+Shift+O on such a pick use that place and say "last seen"; what you have never seen up close (a shop known from its minimap icon) is "not in sight".
+
+Scanner (as in DoW Access):
+- **Shift+Down / Shift+Up**: the map's bases, as Dawn of War IV's start positions: "B2 of 6, not seen, 3200 north-east of your main". The bases are every gold mine on the map, and every player's start position from the map that has no gold mine by it ("a start position, no gold mine"), even under the fog: the one thing the mod tells that the fog hides. What is at a base (yours, enemy, empty) is still only what you have seen. B1 is your main, so the first Shift+Down goes to the next one. The base becomes the pick: End moves the camera there (the key itself only speaks, so nothing cuts the speech off). The plain arrows stay the game's camera keys.
+- **Ctrl+Page Down / Up**: category: Units, Buildings, Enemies, Resources, Creeps, Neutral, Items (and in the campaign Allies and Objectives). Empty categories are skipped. When a category opens on a sub-list it says which: "Resources, Gold mines, 1". **Neutral** also lists the gates, doors, rock chunks, barricades and cages you have seen (named from the game's own data, with their health: "Gate, 500 health, south-west of the start"); Enter on one: "Attack the gate, key A". In a campaign, **Enemies** starts with what the open objectives are about, wherever it is, through fog: the towers to destroy, the hero to kill, the enemies guarding a place to reach, and the gates the map wants broken ("Guard Tower, objective, Rescue Grommash, south-west of the start"); the sub-list **Objective** holds only those. Other enemies are only those in sight of your units (the game marks units you never saw as visible too, so the mod checks each against your units' sight); enemy buildings stay listed where you last saw them.
+- **Shift+Page Down / Up**: subcategory. Units: All, Heroes, Army, Air, Workers, then each kind. Buildings: All, Town halls, Unit makers, Upgrades (Blacksmith, War Mill, Graveyard), Defense (towers), Food, then each kind. Enemies: All, Units, Buildings, in a campaign Objective, then each kind. Each kind comes units first, then buildings; a group shows only when it splits the list. Resources: Gold mines, Trees.
+- **Page Down / Up**: the next or previous thing, nearest to your main first, said short: "Peon, at B1, 2 of 5", "Barracks, north-east of B3, last seen". **Ctrl+Home / End**: first / last.
+- Bases are numbered from your main (B1): "B1 yours", "B4 enemy", "B4 enemy, last seen", "B6 empty", "B7 not seen".
+- Trees are told in groups (a 512 square): "10 trees, at B1", base by base as the gold mines (all of B1's first, then B2's, and so on), and nearest that base first within each.
+- Where your workers gather, the resource starts with it: "Gathering, Gold Mine, B1 yours, 5 workers", "Gathering, 10 trees, at B1, 2 workers". Your workers say what they do: "Peon, gathering gold", "gathering lumber", "working" (building, repairing), "idle".
+- **Enter** on a gold mine or trees: **Gather with the nearest idle worker**: one more of your idle workers goes there, the nearest first; the menu stays open, so Enter again sends the next ("Peon gathers gold, at B1. 2 idle workers left"). **Gather with all idle workers** sends every idle one. Then gather with your selection, attack move, move, patrol, camera.
+- **Queue**: Enter on your building that trains or researches opens its menu with the queue first: "Queue, 3 things: Footman, 40 percent, 12 seconds left. Then 2 Rifleman" (said as it is now, also while the menu stays open). In the Buildings list a building that works says it too: "Barracks, 3 in queue: Footman, 40 percent, at B1". The time comes from the panel ("Training (12s)") and the game's build times; what is queued is what you queued with the mod's menu (work queued with the game's own keys is named when only one of the building's buttons fits its time, else "training" with its time). Enter on the queue lists each item; its last entry cancels the last one (the game's Escape). The game's own Escape with your building selected cancels its last item too, and the mod follows: "Cancelled Grunt, 1 in the queue". When it is done: "Footman ready", "Town Hall upgraded to Keep", "Defend researched".
+- On your own buttons that cost or need something (train, research, upgrade, build), the mod says whether you can do it now, or why not: "Upgrade to Keep, 320g 210l, key U. Cannot yet: needs 20 more gold, needs 110 more lumber", "Train Footman, 135g, 2 food, key F. Can do".
+- **Enter** on a shop, the Tavern, a Goblin Laboratory or Merchant, a mercenary camp: its own buttons, and each says whether you can buy it now, or why not: "Hire Sapper, key S, costs 215 gold, 100 lumber, 2 food. Cannot buy: needs 50 more gold, no unit of yours near the shop", "Summon Brewmaster, key N. Cannot buy: needs an Altar", "Purchase Potion of Healing, costs 150 gold. Can buy". Items need a hero of yours beside the shop (about 450), hires any unit. With no one close enough the game shows no price at all: "Cannot buy: no hero of yours beside the shop; select one and press ] on the shop, the price shows once it is there"; not yet restocked is "not in stock yet". Enter buys or hires, then says "Bought Sapper, 215 gold, 100 lumber" or "Not bought" with the reason. The Tavern shows a hero's cost only once you can summon one. In the fog the game will not select it: "Could not select the Tavern, it is in the fog; send a unit there to see its goods", and the orders menu opens instead, so a unit can be sent there.
+- **Enter** on one of your units or buildings selects exactly that one (checked by name: a click near a building can land on the building), even one hidden behind a building when no other unit of yours stands near.
+- Every race: Peasants and Peons mine any free gold mine; Acolytes only a Haunted Gold Mine, Wisps only an Entangled one (otherwise the mod says what to build first: "Entangle this gold mine first: Tree of Life, Entangle Gold Mine"); Ghouls go only to trees, Acolytes never; a mine another player has built on is refused.
+- **Home**: the game selects the pick, the camera going there first: "Selected Barracks", "Selected Grunt, enemy". Your own units and buildings are selected by name (as for their Enter menu), so a neighbour or a building behind is not taken instead; anything else with a click while you see it ("Selected Peon, not the Grunt" if something else was under the click). Not done, and said why: something out of sight or gone, trees, objectives, and while the game waits for a target (a click would give the order). A hero is told by its own name once selected ("Selected Thrall, Far Seer"), and the scanner then lists it so. Shift+Home stays the game's. Home is not one of Warcraft III's keys.
+
+  Units a campaign map keeps hidden for a later scene are not in the scanner. The minimap clicks that move the camera follow each map's real size and centre (most campaign maps are not 128 by 128 or not centred).
+- **End**: the camera to the pick (a click on the minimap); the pick is then in the middle of the view, under the mouse.
+- **The mouse** stays in the middle of the game's view: put there when a match starts, and back there each time the mod has used it (a click, a selection, a card read). Off the screen's edges, which scroll the camera. Where you move it yourself, it stays until the mod next uses it. **[** / **]**: a left / right click in the middle of the screen. The camera centres on the pick first, so the click is on it (select it / the game's right-click order: attack, gather, move); an objective or start position: on its place (] moves your selection there); a shop, the Tavern or a mercenary camp: ] moves your selection to the ground beside it, on the side it comes from ("Moving beside the Goblin Merchant"), as a right click on a shop does not walk there; nothing picked: the middle of the view as it is. Hold Shift to queue.
+
+Enter menus are read from the game's tooltips by resting the mouse on each button, about 1 to 2 seconds the first time; the first button is said as soon as it is read. After that a unit's menu opens at once from what was read before, and is read again behind it.
+
+Status keys, as in DoW and CoH3 Access:
+- **Ctrl+F2**: gold, lumber and food ("130 gold, 40 lumber, food 5 of 20"). **Ctrl+Shift+F2**: also upkeep, with what upkeep does.
+- **Ctrl+F3**: selects all your army (every unit but workers), so **Ctrl and a number** makes it a control group: "Army selected, 6: 5 Grunt, 1 Far Seer". One unit is selected first (checked by name), then the rest are added with Shift, one drag box around all of them on the screen (split where a worker stands in it); the camera visits each cluster and comes back.
+- Heroes are said with their level, yours and others': "Thrall, level 2 Far Seer", "level 3 Blademaster" (worked out from the hero's experience). A fallen hero is out of the lists and the army until it is revived ("Jubei the Blademaster revived").
+- In a hero's skills menu (Enter, then Hero Abilities) each skill says whether you can learn it: "Learn Far Sight, level 2, key F. Cannot learn: needs hero level 3, the hero is 2", or "Can learn, 1 skill point".
+- **Ctrl and a number** (the game's control group key, left to the game): the mod says what went into the group and where: "Group 1: Thrall, Far Seer, 5 Grunt, mostly at B1". The number alone, calling the group back, says the same. The mod knows the units it selected itself (Ctrl+F3, Home, Enter); for anything else it says the selected unit's name, or "Several units selected" for a group it did not make. **Ctrl+Shift+F3**: only says your army (how many of each kind, where most of it is). **Ctrl+F4**: food and upkeep.
+- **Ctrl+F5**: the last game message again; again: the one before. **Ctrl+Shift+F5**: forward.
+- **Ctrl+F6**: information on the scanner's pick (owner, in sight or last seen, where) or on the selection (its panel).
+- **Ctrl+F7** (campaign): your open objectives, short. **Ctrl+Shift+F7**: all of them, the finished ones too.
+- **Ctrl+F8**: idle workers.
+
+The same and more with Ctrl+Shift and a letter: **R** gold, lumber, food, upkeep; **S** the selected unit's panel, each label with its value ("Jubei, health 600 of 600, Level 2 Blademaster, Damage: 25 - 47, Armor: 5, Strength: 20, Agility: 23, Intelligence: 18"; a group: "9 selected: 8 Grunt, 1 Blademaster"); **U** your units; **B** your buildings; **E** enemies seen and last seen; **C** your army and where most of it is; **I** idle workers; **O** the pick again; **K** where the camera is; **M** the last game messages; **J** repeat.
+
+Said by itself: the selection when it changes ("Peon, health 250 of 250"); the game's messages ("Not enough gold.", "Computer (Normal) was victorious."); your units ready and lost, buildings placed, upgraded ("Town Hall upgraded to Keep") and destroyed; enemies and creeps killed in sight ("Enemy Footman killed", "3 Enemy Grunt killed", "Gnoll killed"); an enemy kind seen for the first time; enemies at your base; food capped. During a campaign cutscene the mod keeps still (the news is dropped; the map's name and quest messages are said when it ends); your own keys still answer.
+
+**Enter**: a menu, as in DoW Access (Up, Down, Home, End; Enter uses an entry; Escape closes):
+- Your unit or building (the pick, or what is selected): the mod selects it and lists its command card as the game shows it now, read from the game's own tooltips: "Train Peon, key O, costs 75, 1. Basic worker unit..." Enter presses the button. A button that opens more buttons (Build Structure) opens them as the next menu. A button that needs a target: "pick a target with the scanner and press Enter, or Control Down for a building spot"; **Ctrl+Down / Up** go through free building spots (no buildings, gold mines or known trees there), **Enter** builds there, Escape cancels.
+- A unit's own abilities say their mana ("Mirror Image, level 1, 80 mana, key R"); a free first hero says only its food ("Summon Blademaster, 5 food"). A button the game still has locked (it needs a building or a tier) is not pressed: "Research Troll Regeneration: cannot yet, needs Stronghold and War Mill".
+- Something not yours (an enemy, a gold mine, trees, an item): orders for your selection there: right click (attack, gather, pick up), attack move, move, patrol, camera there. Orders that can't target it (attack, move on a gold mine, trees, a shop) go to the ground beside it: "Attack: beside the Gold Mine, at B2".
+- **\\** (below Enter): an idle worker is selected with the game's own idle worker button (a click on it, at the left of the screen; F8 if it can't be clicked; never a click on the map) and its build list opens. No idle worker: "No idle workers".
+
+The game's own dialogs (the F10 menu, Victory and Defeat) are read when they open: "You failed to achieve victory. Quit Game, key Q". Up / Down go through them, Enter presses. Restart Mission warns that Warcraft III itself often hangs on "Waiting for host" after a restart in a game against the computer (a known game fault, not the mod); Quit Mission and a new game is safer. If it hangs anyway, the mod says so with Disconnect already chosen: Enter, then start a new game. **Shift+Enter** opens the game's chat; the mod leaves every key to it until Enter or Escape.
+
+The game's default hotkeys are used (Options, Hotkeys: default grid off). Every click the mod makes is checked first: if a Windows popup or another program covers the game at that point, it does not click and says so.
+
+## The campaign
+The campaign menus are read like every other menu (see above). In a mission:
+
+- **Objectives**, a scanner category only in the campaign: the game's quest log. Each open quest is one entry at its place, **through the fog** (with Shift+Up/Down bases, the only exceptions to the fog rule), nearest to your main first: "Main quest, Rescue Grommash: Destroy the Guard Towers guarding Grommash, 1 of 2 done, Guard Tower south-west of the start, 1 of 3 places". The place is where the quest's first open objective is completed, from the map's script: the area your units must enter, the units to reach or kill (where they stand now; a killed one drops out), every unit of a kind it counts (each Tree of Life), the buildings of a player you must beat. Found by following the triggers that complete it back to their events ("Find Grommash" is the gate south of the towers, not the bridge the game pinged on the way). Standing conditions ("Arthas must survive", "The timer must not reach 0:00") and your own building or training ("Construct a Barracks") have no place. Where the script names none: a base by the colour the objective says ("Destroy the green Undead base"), else a unit or item it names ("Slay the Paladin", "Find the Enchanted Gemstone"). Subcategories: Main quests, Optional quests, Finished. **Enter**, **Ctrl+F6** or **Ctrl+Shift+O** on one: all its objectives, each done or not, its description and its places. **End**: the camera to its place.
+- The quest log survives the mod restarting in the middle of a mission: it is saved for that game as it changes, and the quest messages the game still holds are read back. Where the game has two versions of a map with different texts ("Rescue Hellscream", "Rescue Grommash"), the mod takes the one whose messages the game shows.
+- Quest messages are said as the game shows them ("MAIN QUEST. Dying Wish. Deliver Mogrin's Report to Thrall"), and they keep the Objectives list up to date: discovered, each objective done, completed, failed, counters such as "4 of 5 found".
+- Dialogue: the lines of the mission's speakers are said with the speaker's name ("Uther: ...") when the game draws them as subtitles (Options, Sound: subtitles on).
+- When the mission starts the mod tells the map ("Campaign: Human01. Control Page Down for the scanner; Objectives, 1.") and which player is you (in the Human campaign you are player 2).
+- The fog of war is the game's, as in a skirmish, with the campaign's own rules on top:
+  - Allies are not enemies. Each mission's alliances come from its script: who is allied, neutral (won't attack) or hostile, and who shares their sight with you. They are followed as the mission changes them (when the quest message or dialogue line that goes with the change is shown). Allies' units and buildings you see are in an **Allies** category (Units, Buildings), never in Enemies or the "enemy spotted" news; Ctrl+F6 says "ally" or "neutral".
+  - What allies with shared sight see counts as seen and explored, and so does ground the mission reveals (wherever the game shows you something).
+  - Gold mines and neutral buildings are told only once you have seen them or explored their ground (in a skirmish the minimap shows them from the start). Bases are numbered among the mines you know.
+
+How: the mod reads every campaign map in your own Warcraft III install (its CASC archive, `Data\data`; the maps are MPQ archives): each map's script says its quests and objectives, which trigger shows which quest message and what that trigger completes, where it pings the minimap (regions and preplaced units), and its dialogue lines. This catalog is built once, in about 10 seconds the first time a match starts, and kept in `%LOCALAPPDATA%\WC3 Access\data\campaign-catalog.json` (built again after a game patch). In a match the map is told by its preplaced neutral buildings and units, or by its first quest message. No game text comes with the mod.
+
+Limits: quests are learned from the messages the game shows while WC3 Access runs; start it before the mission (after loading a saved game, the quests told before the save are not known). A place is given only when the game pings one for that quest.
 
 ## How it works
-- Warcraft III draws its menus as web pages in BlizzardBrowser.exe, a Chromium 83 (CEF) program. The menu code uses Preact.
-- `winmm.dll` goes next to BlizzardBrowser.exe, which loads it first. Every winmm function is forwarded to the Windows copy. In the browser's main process it adds `--remote-debugging-port=930x` (127.0.0.1 only) to the command line before Chromium reads it. No game file is changed.
-- A thread in that DLL connects to the menu page over the DevTools protocol (WinHTTP WebSocket), injects `wc3access.js`, and speaks every line the script sends through Tolk.
-- The game does not pass the arrow keys to the menu page, so the DLL catches the navigation keys with a low-level keyboard hook, only while Warcraft III is in front and a menu is up, and hands them to the script.
-- `wc3access.js` finds the controls (Preact `_listeners`, `Primary-Button`, `Dropdown`, `Checkbox`, range sliders) and drops anything covered by another screen. Option names come from `Options-Label`, help text from the tooltips, and dropdown lists from the Preact component (`menuItemClick`).
+- Menus: Warcraft III draws its menus as web pages in BlizzardBrowser.exe, a Chromium 83 (CEF) program, with Preact. A small `winmm.dll` next to BlizzardBrowser.exe (forwarding every winmm function to the Windows copy) adds `--remote-debugging-port=930x` (127.0.0.1 only) to the browser's command line. WC3 Access connects to the menu page over the DevTools protocol, injects `src/wc3access.js` and speaks what it sends. No game file is changed.
+- Matches: Warcraft III shuts itself down when any extra DLL is loaded into Warcraft III.exe (its anti-cheat), so WC3 Access reads the game's memory from outside, read only (`src/world.py`, notes in `docs/memory-notes.md`): units and buildings, trees, the screen's texts (top bar, the unit panel, tooltips, messages), the game's dialogs and the camera. The places in memory are for game version 3.0.1.24371.
+- Keys: a low-level keyboard hook in WC3 Access's own process, only while the game is in front. Keys held with Ctrl+Alt, Windows, Insert or Caps Lock pass through, so screen reader commands work.
 
 ## Files
-- `src/wc3access.cpp`: the DLL (command-line patch, DevTools client, Tolk, keyboard hook).
-- `src/winmm_exports.h`: winmm forwarders (generated from the system DLL).
-- `src/wc3access.js`: the menu reader. It is read from the game folder at each start, so it can be changed without rebuilding.
-- `third_party/tolk`: Tolk source (github.com/dkager/tolk), built as 64-bit `build/Tolk.dll`; `nvda/` holds Tolk's NVDA and System Access clients.
-- `tools/cdp.ps1`: development tool. It runs JavaScript in the live menu page (`-Expr`, `-File`) or sends any DevTools method (`-Method`, `-Params`).
+- `src/launcher.py`, `src/main.py`: the program (waits for the game, keys, the worker). `src/menus.py` + `src/wc3access.js`: the menu reader. `src/match.py`: the gameplay keys. `src/cardmenu.py`: Enter menus and building spots. `src/world.py`, `src/gamemem.py`: reading the game's memory. `src/speech.py` (Tolk, `speech/`), `src/keyhook.py`, `src/keys.py`, `src/mouse.py`, `src/gamewin.py`, `src/log.py`, `src/paths.py`.
+- `src/menuport.cpp`: the winmm.dll that opens the menu page's DevTools port. `src/winmm_exports.h`: its forwarders.
+- `src/campaign.py`: the campaign catalog (CASC and map script reading) and the quests in a mission; `src/mpq.py`: reading MPQ map archives.
+- `tools/casc.py`: lists and extracts the game's stored files by their content (development).
+- `tools/`: development tools for finding things in memory (`mem.py`, `units.py`, `fonts.py`, `vis2.py`, `glue3.py`, `trees.py`, `treesnap.py`, ...) and `cdp.ps1` (runs JavaScript in the live menu page).
 
 ## Build and install
 ```
 build.cmd
+build-exe.cmd
 powershell -ExecutionPolicy Bypass -File install.ps1
 ```
-Close the game before installing. To remove: `install.ps1 -Uninstall`. Start the game from Battle.net (or the desktop shortcut) as usual.
+`build.cmd` builds `build\winmm.dll`; `install.ps1` copies it next to BlizzardBrowser.exe (close the game first; `-Uninstall` removes it). `build-exe.cmd` builds `WC3 Access.exe` (PyInstaller, one file, Python 3.12 in `.venv` with websocket-client, numpy and pyinstaller) into `build\` and your Downloads folder. Then start `WC3 Access.exe` and the game from Battle.net as usual.
 
-Log: `%LOCALAPPDATA%\WC3 Access\wc3access.log` (every spoken line, keys, page state, errors).
+Log: `%LOCALAPPDATA%\WC3 Access\wc3-access.log` (every spoken line, keys, clicks, what was read).
 
 ## Known gaps
-- Only the menus so far; nothing in a match yet.
-- In-game scanner (`src/ingame.cpp`, Ctrl+Page Up/Down categories, Page Up/Down results, Home camera): built but NOT installed. Warcraft III shuts itself down about 15 seconds after the main menu whenever any extra DLL is loaded into Warcraft III.exe, even one that does nothing; most likely its anti-cheat. Do not put winmm.dll next to Warcraft III.exe. The menu DLL next to BlizzardBrowser.exe is not affected.
-- Tested: main menu, Single Player, Options (all tabs read), Campaign, chapters, the Reign of Chaos Human mission list, Load Saved Game, Custom Games (map list, options, map details), and the skirmish lobby (2- and 4-player maps: race, color, team, slot menus, adding a computer). Not yet walked through: opening a map folder, Custom Campaign, Multiplayer, Replay, the system menu.
-- The game labels the free slots' group "Team 0"; the mod reads what the game shows.
-- Starting a mission or loading a save was not tried, so the loading screen and briefing are not covered yet.
-- Missions don't yet say whether they are completed or on which difficulty (the game shows that as an icon).
-- Sub-screens without a title are named after the button that opened them.
-- Sliders with many steps (FPS 10 to 300) move about 5% per press.
+- Health in the scanner: only the selected unit's (from its panel); unit health in memory is not read yet. Production and building progress are not said yet.
+- What a selected group holds (the panel shows icons only); a group is not named.
+- Creep camps are told only while you see the creeps (the minimap's creep camp marks are not read).
+- Map size: the minimap clicks are measured on 128 x 128 maps (Lost Temple). On other sizes the camera may land beside the pick; End and [ check and correct.
+- "Gathering" is worked out from where busy workers stand (at a mine, next to a tree); the game's own task target is a handle the mod cannot follow yet. A worker walking home with its load keeps the place it last gathered at.
+- A menu opens at once from the hotkey letters the game draws on the card: buttons read before (in any match, kept in cards.json) are named right away, Move, Stop, Hold Position, Attack and Patrol too, others say "Button, key K" until their tooltip is read a moment later. The first read in a new match can take a few seconds, since the game draws its tooltips with new texts the mod has to find in memory first.
+- Gather with the nearest idle worker selects that worker with a click (the camera centres on it first), or a tight drag box around its feet when a building behind it takes the click. In a crowd (Wisps hover in a clump) it uses the game's idle worker button instead, which selects exactly one idle worker, not always the nearest. After the right click the mod reads back from memory which workers took the order, and says how many went.
+- Tested on Lost Temple in one match of each race: Human (Peasants to gold and trees), Orc (Peons), Undead (Acolyte to the Haunted mine, Ghoul to trees), Night Elf (Wisps to the Entangled mine and trees, the entangle message).
+- Online play is not tried.

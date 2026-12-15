@@ -175,12 +175,69 @@
     }
     // A dropdown's inner parts are not separate controls.
     const inDropdown = el => el.parentElement && el.parentElement.closest('.Dropdown,.Dropdown-Disabled,.GameLobbyDropdown[id]');
-    const own = found.filter(el => !inDropdown(el));
+    // A picture card with a caption and a bare tickbox (Options, Graphics: Classic, Reforged,
+    // Definitive Edition) is one choice: the card, not its tickbox.
+    const inCard = el => el.parentElement && el.parentElement.closest('.GraphicsMode-Item');
+    const own = found.filter(el => !inDropdown(el) && !inCard(el));
     // Keep the innermost control: drop wrappers that contain another control.
     let items = own.filter(el => !own.some(o => o !== el && el.contains(o)));
     items = items.filter(el => label(el) || isFormField(el) || dropdownOf(el));
+    items = lobbyOrder(items);
     findContexts(items);
     return items;
+  }
+  // ---------- the game lobby ----------
+  // A player row: the player's name first, then its Team, Color, Race and Handicap.
+  function lobbyOrder(items) {
+    const out = items.slice();
+    for (const el of items) {
+      if (!/GameLobby-PlayerMenu-Interactable/.test(cls(el))) continue;
+      const row = el.closest('.GameLobby-PlayerRow,.Player-Row');
+      if (!row) continue;
+      const first = out.findIndex(o => o !== el && row.contains(o));
+      const at = out.indexOf(el);
+      if (first >= 0 && first < at) { out.splice(at, 1); out.splice(first, 0, el); }
+    }
+    return out;
+  }
+  function isSelfRow(row) { return !!(row && row.querySelector('.GameLobby-PlayerName.isSelf,.GameLobby-PlayerMenu.isSelf')); }
+  function rowChoice(row, sel) {
+    const d = row.querySelector(sel);
+    const dd = d && dropdownOf(d);
+    return dd ? dd.options()[dd.selection()] || '' : '';
+  }
+  // "Computer (Normal), Red, Random" / "you, Blue, Human" / "open slot".
+  function slotSummary(row, withName) {
+    const name = row.querySelector('.nameTag');
+    if (!name) {
+      const add = row.querySelector('.GameLobby-EmptyRow-AddButton');
+      if (!add && !/EmptyRow/.test(cls(row))) return '';
+      return /closed/i.test(add ? add.textContent : '') ? 'closed slot' : 'open slot';
+    }
+    const who = isSelfRow(row) ? 'you' : clean(name.textContent);
+    return [withName ? who : '', rowChoice(row, '.GameLobby-Player-Color'), rowChoice(row, '.GameLobby-PlayerRace')]
+      .filter(Boolean).join(', ');
+  }
+  function teamSummary(team) {
+    const rows = [...team.querySelectorAll('.GameLobby-PlayerRow,.Player-Row')].filter(r => !r.parentElement.closest('.GameLobby-PlayerRow,.Player-Row'));
+    const all = rows.map(r => slotSummary(r, true));
+    const players = all.filter(s => s && !/^(open|closed) slot$/.test(s));
+    const open = all.filter(s => s === 'open slot').length;
+    const closed = all.filter(s => s === 'closed slot').length;
+    if (open) players.push(open === 1 ? '1 open slot' : open + ' open slots');
+    if (closed) players.push(closed === 1 ? '1 closed slot' : closed + ' closed slots');
+    return players.join('; ') || 'empty';
+  }
+  function lobbySummary() {
+    const frame = document.querySelector('.GameLobby-PlayersFrame');
+    if (!frame || !isVisible(frame)) return '';
+    const map = document.querySelector('.ImgDetails-MapName');
+    const parts = map && clean(map.textContent) ? [clean(map.textContent)] : [];
+    for (const team of frame.querySelectorAll('.TeamContainer')) {
+      const n = team.querySelector('.TeamContainer-Name');
+      parts.push((n ? clean(n.textContent) + ': ' : '') + teamSummary(team));
+    }
+    return parts.join('. ');
   }
   // Controls that share a label ("Play" on each campaign card) are told apart by the text of
   // their own card: the largest ancestor that holds no other control with the same label.
@@ -197,7 +254,8 @@
       const teamName = team ? textOf(team.querySelector('.TeamContainer-Name')) : '';
       if (/PlayerMenu|EmptyRow-AddButton/.test(cls(el))) { if (teamName) contexts.set(el, teamName); continue; }
       const who = row.querySelector('.nameTag');
-      if (who) contexts.set(el, clean(who.textContent));
+      if (isSelfRow(row)) contexts.set(el, 'You');
+      else if (who) contexts.set(el, clean(who.textContent));
     }
     const byLabel = new Map();
     for (const el of items) {
@@ -304,6 +362,10 @@
     // Tooltip of the control or of its caption.
     const near = el.closest('[data-action="tooltip"]');
     let tip = near && near.querySelector('.Tooltip');
+    // The graphics cards have no tooltip: not their neighbour's either.
+    if (!tip && /(^|\s)GraphicsMode-Item(\s|$)/.test(cls(el))) {
+      return 'The look of units, buildings and the map. Enter chooses it, then Save keeps it';
+    }
     if (!tip) {
       for (let e = el, depth = 0; e && !tip && depth < 5; e = e.parentElement, depth++) {
         for (let s = e.previousElementSibling; s && !tip; s = s.previousElementSibling) tip = s.querySelector('.Tooltip');
@@ -406,9 +468,11 @@
     }
     if (el.tagName === 'SELECT') return 'dropdown';
     if (el.tagName === 'TEXTAREA') return 'edit';
+    if (/(^|\s)GraphicsMode-Item(\s|$)/.test(c)) return 'choice';
     if (/Checkbox/.test(c) || el.closest('.Checkbox')) return 'checkbox';
     if (/FolderItem/.test(c)) return 'folder';
     if (/GameLobby-PlayerMenu-Interactable|GameLobby-EmptyRow-AddButton/.test(c)) return 'player slot';
+    if (/(^|\s)TeamContainer-Name(\s|$)/.test(c)) return 'team';
     if (/(^|\s)CreateGameMenu-MapItem(\s|$)/.test(c)) return 'map';
     if (/MenuItem|(^|\s)Tab|Tab-Button/.test(c) || el.getAttribute('role') === 'tab') return 'tab';
     return 'button';
@@ -427,10 +491,22 @@
       return box.querySelector('[class*="Checkbox-Button-Checked"],[class*="Checked"]:not([class*="Unchecked"])') ? 'checked' : 'not checked';
     }
     if (r === 'tab') return /Selected|Active/.test(cls(el)) ? 'selected' : '';
+    if (r === 'choice') return el.querySelector('.Checkbox-Button-Checked') ? 'chosen' : 'not chosen';
     if (r === 'map') {
       const n = el.querySelector('[class*="MaxPlayerSize"]');
       const players = n ? clean(n.textContent) + ' players' : '';
       return [players, /Selected/.test(cls(el)) ? 'selected' : ''].filter(Boolean).join(', ');
+    }
+    if (r === 'team') {
+      const team = el.closest('.TeamContainer');
+      if (!team) return '';
+      const mine = isSelfRow(team);
+      return teamSummary(team) + (mine ? '' : '. Enter moves you to this team');
+    }
+    if (r === 'player slot') {
+      const row = el.closest('.GameLobby-PlayerRow,.Player-Row');
+      if (/EmptyRow/.test(cls(el))) return /closed/i.test(el.textContent) ? 'Enter opens it or adds a computer' : 'Enter adds a computer or closes it';
+      return (row ? slotSummary(row, false) + '. ' : '') + 'Enter changes or removes it';
     }
     if (r === 'password edit') return el.value.length ? el.value.length + ' characters' : 'blank';
     if (r === 'edit') return el.value || 'blank';
@@ -438,7 +514,7 @@
   }
   function describe(el, withPosition) {
     const r = role(el);
-    const parts = [contexts.get(el), label(el), r === 'button' ? 'button' : r, value(el, r)];
+    const parts = [contexts.get(el), label(el), r === 'team' ? '' : r, value(el, r)];
     if (isDisabled(el)) {
       parts.push('unavailable');
       // Say why when the game gives a short reason ("Requires purchase of ...").
@@ -475,6 +551,8 @@
       }
     }
     if (!parts.length && onMainMenu()) parts.push('Main menu');
+    const lobby = lobbySummary();
+    if (lobby) parts.push(lobby);
     // A screen with no title of its own is named after the button that opened it.
     if (!parts.length && A.opened && Date.now() - A.opened.at < 6000) parts.push(A.opened.name);
     return parts.join(', ');
@@ -561,6 +639,16 @@
     const dd = dropdownOf(el);
     if (dd) { openDropdownList(el, dd); return; }
     const key = A.screenKey;
+    if (r === 'team') {
+      const name = label(el);
+      click(el);
+      setTimeout(() => {
+        const t = [...document.querySelectorAll('.TeamContainer-Name')].find(n => label(n) === name);
+        const team = t && t.closest('.TeamContainer');
+        speak(team && team.querySelector('.GameLobby-PlayerName.isSelf') ? 'You are on ' + name : name + ': the game did not move you', true);
+      }, 400);
+      return;
+    }
     if (r === 'player slot') {
       click(el);
       setTimeout(() => {
@@ -578,6 +666,13 @@
     if (r === 'map') {
       // Picking a map: say its details (players, size, description).
       setTimeout(() => speak(label(el) + ' selected. ' + mapDetails(), true), 400);
+    } else if (r === 'choice') {
+      // A graphics mode: its new state, and that Save keeps it.
+      setTimeout(() => {
+        if (!el.isConnected) return;
+        const save = A.items.find(i => /^save$/i.test(label(i)));
+        speak(describe(el, false) + (save && !isDisabled(save) ? '. Press Save to apply it' : ''), true);
+      }, 300);
     } else if (r === 'checkbox' || r === 'tab') {
       // Re-read the control to give its new state.
       setTimeout(() => { if (el.isConnected && isVisible(el)) speak(describe(el, false), true); }, 250);
@@ -641,11 +736,20 @@
     const items = [...popup.querySelectorAll('.PopupMenu-Item')].filter(i => clean(i.textContent));
     if (!items.length) return false;
     const opts = items.map(i => clean(i.textContent));
+    const was = label(el);
+    const comp = /computer/i.test(was);
     openList({
-      name: label(el), opts, at: Math.max(0, opts.indexOf(label(el))),
+      name: was, opts, at: Math.max(0, opts.findIndex(o => o.toLowerCase() === was.toLowerCase())),
       pick: i => click(items[i]),
       cancel: () => { if (popup.isConnected) click(el); },
-      after: i => opts[i] + ' selected',
+      after: i => {
+        const n = opts[i];
+        if (/^open slot$/i.test(n)) return comp ? was + ' removed. The slot is open' : 'The slot is open';
+        if (/^close slot$/i.test(n)) return comp ? was + ' removed. The slot is closed' : 'The slot is closed';
+        if (/^add computer$/i.test(n)) return 'Computer added';
+        if (/computer/i.test(n)) return comp ? 'Now ' + n : n + ' added';
+        return n + ' selected';
+      },
     });
     return true;
   }
@@ -722,7 +826,12 @@
     else if (k === 'F3') speak(A.items[A.index] ? describe(A.items[A.index], true) : A.lastSpoken, true);
     else if (k === 'Escape' && onMainMenu()) {
       if (Date.now() - escArmed > 2000) { escArmed = Date.now(); speak('Press Escape again to exit the game', true); }
-      else handled = false;
+      else {
+        escArmed = 0;
+        const exit = A.items.find(el => /^exit$/i.test(label(el)));
+        if (exit) { speak('Exiting', true); click(exit); }
+        else handled = false;
+      }
     } else handled = false;
     if (handled) { e.preventDefault(); e.stopImmediatePropagation(); }
   }

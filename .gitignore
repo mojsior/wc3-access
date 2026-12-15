@@ -31,6 +31,9 @@ test-logs/
 cmd.txt
 
 # --- Game files and decompiled game code (belong to the game's makers) ---
+data/casc/
+data/campaign-catalog.json
+data/build-times.json
 analysis/
 research/
 decomp/

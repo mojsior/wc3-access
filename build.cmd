@@ -15,6 +15,6 @@ if not exist build\Tolk.dll (
   echo Built build\Tolk.dll
 )
 
-cl /nologo /std:c++17 /EHa /O2 /MT /W3 /DUNICODE /D_UNICODE /LD /Ithird_party\tolk\src src\wc3access.cpp src\ingame.cpp /Fobuild\ /Febuild\winmm.dll /link user32.lib winhttp.lib ole32.lib /IMPLIB:build\winmm.lib >build\compile.log 2>&1
+cl /nologo /std:c++17 /O2 /MT /W3 /DUNICODE /D_UNICODE /LD src\menuport.cpp /Fobuild\ /Febuild\winmm.dll /link user32.lib /IMPLIB:build\winmm.lib >build\compile.log 2>&1
 if errorlevel 1 (type build\compile.log & exit /b 1)
 echo Built build\winmm.dll

@@ -1,20 +1,16 @@
 param([switch]$Uninstall, [string]$GameDir = "C:\Program Files (x86)\Warcraft III")
-# Installs WC3 Access into the BlizzardBrowser folder. No game file is changed; files are only added.
+# Installs WC3 Access's menu port helper (winmm.dll) next to BlizzardBrowser.exe. No game file is
+# changed; one file is added. Everything else runs in "WC3 Access.exe", outside the game.
 $ErrorActionPreference = 'Stop'
 $dest = Join-Path $GameDir "_retail_\x86_64\BlizzardBrowser"
-$sources = [ordered]@{
-    'winmm.dll'                  = 'build\winmm.dll'
-    'Tolk.dll'                   = 'build\Tolk.dll'
-    'nvdaControllerClient64.dll' = 'nvda\nvdaControllerClient64.dll'
-    'SAAPI64.dll'                = 'nvda\SAAPI64.dll'
-    'wc3access.js'               = 'src\wc3access.js'
-}
+# Files the 0.1 DLL needed; 0.2 does its reading and speech in WC3 Access.exe.
+$old = 'Tolk.dll', 'nvdaControllerClient64.dll', 'SAAPI64.dll', 'wc3access.js'
 if (Get-Process 'Warcraft III' -ErrorAction SilentlyContinue) { throw "Close Warcraft III first." }
+foreach ($f in $old) { $p = Join-Path $dest $f; if (Test-Path $p) { Remove-Item $p; "Removed old $f" } }
+$dll = Join-Path $dest 'winmm.dll'
 if ($Uninstall) {
-    foreach ($f in $sources.Keys) { $p = Join-Path $dest $f; if (Test-Path $p) { Remove-Item $p; "Removed $p" } }
+    if (Test-Path $dll) { Remove-Item $dll; "Removed $dll" }
     return
 }
-foreach ($f in $sources.Keys) {
-    Copy-Item (Join-Path $PSScriptRoot $sources[$f]) (Join-Path $dest $f) -Force
-    "Installed $f"
-}
+Copy-Item (Join-Path $PSScriptRoot 'build\winmm.dll') $dll -Force
+"Installed winmm.dll"
