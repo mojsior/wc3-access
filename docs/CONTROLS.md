@@ -1,0 +1,121 @@
+# WC3 Access 0.2 - Controls
+
+Every key WC3 Access adds to Warcraft III: Reforged. The keys only work while Warcraft III is the window in front. Keys held with Insert, Caps Lock or the Windows key pass straight through, so your screen reader's own commands keep working.
+
+For installing and a first game, see "How to use" (HOW-TO-USE.md).
+
+
+## Menus
+
+These work in every menu screen: the main menu, Options, Single Player, Custom Games, the lobby, the campaign screens and the game's own pop-up dialogs.
+
+- Up arrow or Shift+Tab: previous control.
+- Down arrow or Tab: next control.
+- Home: first control.
+- End: last control.
+- Enter or Space: press a button, tick a checkbox, select a tab or open a dropdown.
+- Left and Right arrows: change a slider, dropdown or checkbox. On a tab, go to the tab before or after it.
+- F1: the help text (tooltip) of the current control. On a map in Create Game: the map's details.
+- F2: read the whole screen (only what is on top).
+- F3: repeat the current control.
+- Escape: back, as in the game. On the main menu the first Escape only warns; press it again within 2 seconds to exit the game.
+
+In an open dropdown list or a lobby slot menu:
+
+- Up and Down arrows: move through the list.
+- Enter: pick.
+- Escape: close without changing anything.
+
+Each control is read with its type, value and position, for example "Water, slider, Medium, 16 of 24". Edit fields read what you type; passwords are read as "star".
+
+
+## In a match: the scanner
+
+The scanner lists what you can see on the map, nearest to your main base first. Points are said short: B1 is your main base, "B4 enemy", "B6 empty", "B7 not seen".
+
+- Ctrl+Page Down / Ctrl+Page Up: next / previous category. Categories: Units, Buildings, Enemies, Resources, Creeps, Neutral, Items. In the campaign also Allies and Objectives. Empty categories are skipped.
+- Shift+Page Down / Shift+Page Up: next / previous subcategory (for example Units: All, Heroes, Army, Air, Workers, then each kind).
+- Page Down / Page Up: next / previous thing in the list.
+- Ctrl+Home / Ctrl+End: first / last thing in the list.
+- Shift+Down / Shift+Up: next / previous base on the map (every gold mine and start position). The base becomes the pick.
+- End: move the camera to the pick.
+- Home: select the pick in the game (the camera goes there first).
+- Enter: open the menu for the pick (see "Enter menus" below).
+- [ (left bracket): left click on the pick, which selects it.
+- ] (right bracket): right click on the pick: the game's normal order for your selection (attack, gather, move).
+- Shift+[ or Shift+]: the same clicks, queued.
+
+The plain arrow keys stay the game's camera keys.
+
+
+## In a match: Enter menus
+
+Press Enter on the scanner's pick, or with something selected.
+
+- Up and Down arrows: move through the menu.
+- Home and End: first and last entry.
+- Enter: use the entry.
+- Escape: close the menu.
+
+What the menu holds:
+
+- Your own unit or building: its command card as the game shows it, read from the game's own tooltips, with cost and whether you can afford it now ("Train Footman, 135g, 2 food, key F. Can do"). A building that trains or researches starts with its queue.
+- A gold mine or trees: Gather with the nearest idle worker (press Enter again to send the next one), Gather with all idle workers, then orders for your selection.
+- An enemy, an item or anything else not yours: orders for your selection there: right click, attack move, move, patrol, camera.
+- A shop, the Tavern, a goblin shop or a mercenary camp: what it sells, and whether you can buy it now or why not.
+- A hero's Hero Abilities: each skill and whether you can learn it.
+
+Buttons that need a target or a place:
+
+- Pick a target with the scanner and press Enter.
+- Ctrl+Down / Ctrl+Up: go through free building spots (no buildings, gold mines or known trees there); Enter builds there.
+- Escape: cancel.
+
+- \ (backslash, the key below Enter): select an idle worker with the game's idle worker button and open its build list.
+
+
+## In a match: status keys
+
+- Ctrl+F2: gold, lumber and food.
+- Ctrl+Shift+F2: gold, lumber, food and upkeep.
+- Ctrl+F3: select your whole army (every unit but workers). Then press Ctrl and a number to make it a control group.
+- Ctrl+Shift+F3: say your army (how many of each kind, and where most of it is) without selecting it.
+- Ctrl+F4: food and upkeep.
+- Ctrl+F5: the last game message; press again for the one before.
+- Ctrl+Shift+F5: forward through the game messages.
+- Ctrl+F6: information on the scanner's pick, or on your selection.
+- Ctrl+F7 (campaign): your open objectives, short.
+- Ctrl+Shift+F7 (campaign): all objectives, finished ones too.
+- Ctrl+F8: idle workers.
+- Ctrl and a number (the game's own control group key): the mod says what went into the group and where. The number alone calls the group back and says the same.
+
+The same with Ctrl+Shift and a letter:
+
+- Ctrl+Shift+R: gold, lumber, food and upkeep.
+- Ctrl+Shift+S: the selected unit's panel (health, level, damage, armor, stats).
+- Ctrl+Shift+U: your units.
+- Ctrl+Shift+B: your buildings.
+- Ctrl+Shift+E: enemies seen and last seen.
+- Ctrl+Shift+C: your army and where most of it is.
+- Ctrl+Shift+I: idle workers.
+- Ctrl+Shift+O: the scanner's pick again.
+- Ctrl+Shift+K: where the camera is.
+- Ctrl+Shift+M: the last game messages.
+- Ctrl+Shift+J: repeat the last thing said.
+
+
+## In a match: game dialogs and chat
+
+- F10 (the game's key): the game menu. Victory and Defeat screens are read when they open.
+- Up and Down arrows: move through a dialog's buttons.
+- Enter: press the button.
+- Shift+Enter: open the game's chat. Every key goes to the chat until you press Enter (send) or Escape (cancel).
+
+
+## Said without a key
+
+- The selection when it changes ("Peon, health 250 of 250").
+- The game's messages ("Not enough gold").
+- Units trained and lost, buildings placed, finished, upgraded and destroyed, research done.
+- Enemies and creeps killed in sight, an enemy kind seen for the first time, enemies at your base, food capped.
+- In the campaign: quest messages, objectives done, and the speakers' dialogue lines (turn subtitles on in Options, Sound).

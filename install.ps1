@@ -12,5 +12,9 @@ if ($Uninstall) {
     if (Test-Path $dll) { Remove-Item $dll; "Removed $dll" }
     return
 }
-Copy-Item (Join-Path $PSScriptRoot 'build\winmm.dll') $dll -Force
+# The release zip has winmm.dll beside this script; a source checkout has it in build\.
+$src = Join-Path $PSScriptRoot 'winmm.dll'
+if (-not (Test-Path $src)) { $src = Join-Path $PSScriptRoot 'build\winmm.dll' }
+if (-not (Test-Path $dest)) { throw "Warcraft III is not in $GameDir. Run it again with your game folder: -GameDir 'D:\Games\Warcraft III'" }
+Copy-Item $src $dll -Force
 "Installed winmm.dll"

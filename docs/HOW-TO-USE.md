@@ -1,0 +1,149 @@
+# WC3 Access 0.2 - How to use
+
+WC3 Access makes Warcraft III: Reforged playable with a screen reader. It reads the menus and, in a match, tells you what is on the map and lets you give orders from the keyboard. It speaks through NVDA, JAWS or other screen readers (through Tolk), or through the Windows voice when no screen reader is running.
+
+WC3 Access is one program, "WC3 Access.exe", that runs beside the game. It never changes a game file. It reads the game's memory but never writes to it.
+
+The full list of keys is in "Controls" (CONTROLS.md).
+
+
+## What you need
+
+- Windows 10 or 11, 64-bit.
+- Warcraft III: Reforged from Battle.net, game version 3.0.1.24371. The match keys read the game's memory at places that belong to this version: after a game patch the menus keep working, but the match keys may need a new WC3 Access.
+- A screen reader is optional. Without one, the Windows voice speaks.
+
+
+## Install
+
+### With the setup (easiest)
+
+1. Download "WC3.Access.Setup.exe" from the release page.
+2. Close Warcraft III.
+3. Run the setup. Windows may say "Windows protected your PC" because the setup is not signed: choose More info, then Run anyway. Answer Yes when Windows asks to let it make changes.
+4. Press I to install. The setup finds Warcraft III (or asks where it is), puts the mod in your user folder, adds the menu helper next to the game's menu browser, and makes a "WC3 Access" shortcut on the desktop and in the Start menu.
+
+Run the setup again to update, or press U in it to uninstall.
+
+### By hand, from the zip
+
+1. Download "WC3Access-0.2.zip" from the release page and unzip it to any folder (for example Documents\WC3 Access).
+2. Close Warcraft III.
+3. Double-click "Install.cmd" in that folder and answer Yes when Windows asks. It copies one file, winmm.dll, into the game's folder, next to BlizzardBrowser.exe. That file only lets WC3 Access read the menus.
+
+If Warcraft III is not in "C:\Program Files (x86)\Warcraft III", run the installer from PowerShell (as administrator) with your game folder:
+
+    powershell -ExecutionPolicy Bypass -File install.ps1 -GameDir "D:\Games\Warcraft III"
+
+
+## Game settings
+
+Set these once in the game's Options:
+
+- Hotkeys: keep the default hotkeys, with the grid layout off. WC3 Access presses the game's own default keys.
+- Sound: turn subtitles on, so campaign dialogue is read with the speaker's name.
+
+
+## Start playing
+
+1. Start "WC3 Access.exe" (or the WC3 Access shortcut). It has no window. Start it once only: two copies would speak everything twice.
+2. Start Warcraft III from Battle.net as usual. You can also start WC3 Access after the game.
+3. When it finds the game it says "WC3 Access running". The menus are then read as they open.
+
+WC3 Access keeps running in the background and waits for the next time you start the game. To stop it, end "WC3 Access" in Task Manager, or sign out or restart Windows.
+
+
+## Your first skirmish
+
+1. On the main menu, go with Down arrow to Single Player and press Enter. Then choose Custom Game.
+2. In Create Game, type in the Quick Filter field to find a map, or go down the list of maps. Enter on a map selects it and reads its details (author, players, size). Then go to Create and press Enter.
+3. In the lobby you hear the map and the teams. On an open slot, press Enter and pick Add Computer (or Computer Easy, Normal or Insane). Your Race, Team and Color dropdowns change with Left and Right arrows.
+4. Go to Start Game and press Enter. On the loading screen WC3 Access says "Loaded. Press any key to start" when the game is waiting for you, and "In a match" once you are in.
+
+When the match starts you hear something like "In a match. 12 bases. Control Page Down for the scanner."
+
+
+## Playing a match
+
+### Finding things: the scanner
+
+- Ctrl+Page Down changes the category: Units, Buildings, Enemies, Resources, Creeps, Neutral, Items.
+- Shift+Page Down changes the subcategory, for example Workers or Heroes.
+- Page Down and Page Up go through the things in the list, nearest to your main base first: "Peon, at B1, 2 of 5".
+- Shift+Down and Shift+Up go through the bases on the map: "B2 of 6, not seen, 3200 north-east of your main".
+- End moves the camera to what you picked. Home selects it.
+
+Only what a sighted player could see is told. Enemy units are listed while your units see them; enemy buildings stay where you last saw them ("last seen").
+
+### Getting your workers working
+
+- Ctrl+F8 says how many workers are idle.
+- Pick a gold mine (Resources category) or trees with the scanner and press Enter. Choose "Gather with the nearest idle worker" and press Enter again for each worker you want to send, or "Gather with all idle workers".
+- Your workers say what they are doing in the Units list: "gathering gold", "gathering lumber", "working", "idle".
+
+### Training units
+
+1. Pick your building with the scanner (Buildings category), or select it, and press Enter.
+2. The menu shows its queue, then its buttons with their cost: "Train Grunt, 200g, 3 food, key G. Can do", or why not: "Cannot yet: needs 20 more gold".
+3. Press Enter on a button to train. You hear "Grunt ready" when it is done.
+
+### Building
+
+1. Press \ (the key below Enter) to select an idle worker and open its build list. Or press Enter on any worker and choose Build Structure.
+2. Choose a building and press Enter.
+3. Press Ctrl+Down to go through free building spots, then Enter to build there. Escape cancels.
+
+### Fighting
+
+- Ctrl+F3 selects your whole army. Press Ctrl+1 straight after to put it in control group 1; press 1 later to call it back.
+- Pick an enemy with the scanner (Enemies category) and press ] to attack it, or press Enter and choose Attack Move.
+- Shift+Down to a base, then ] sends your selection there.
+- Ctrl+Shift+E says the enemies you see and last saw. Ctrl+Shift+C says where your army is.
+
+### Keeping track
+
+- Ctrl+F2: gold, lumber and food.
+- Ctrl+F5: the last game message (press again for older ones).
+- Ctrl+Shift+S: the selected unit's health, level and stats.
+
+### Leaving a match
+
+Press F10 for the game menu; Up and Down go through it and Enter presses. Against the computer, use Quit Mission and start a new game rather than Restart Mission: Warcraft III itself often hangs on "Waiting for host" after a restart. If that happens, WC3 Access tells you and puts Disconnect first: press Enter.
+
+
+## The campaign
+
+The campaign menus read like the others: each campaign, chapter and mission with its Play or Select button, and locked ones with the reason.
+
+In a mission:
+
+- The Objectives category in the scanner lists your open quests at their place on the map, even through the fog. End moves the camera there; Enter reads all of the quest's objectives.
+- Ctrl+F7 reads your open objectives; Ctrl+Shift+F7 reads all of them.
+- Quest messages and dialogue are spoken as they appear.
+- Allies are in their own Allies category, never among the enemies.
+
+The first time you start a mission, WC3 Access reads the campaign maps from your own game install to learn their quests. This takes about 10 seconds, once. Start WC3 Access before the mission: after loading a saved game, quests told before the save are not known.
+
+
+## Troubleshooting
+
+- Nothing is said in the menus: check that winmm.dll is in the game's "_retail_\x86_64\BlizzardBrowser" folder (run the installer again with the game closed), and that WC3 Access.exe is running.
+- Everything is said twice: two copies of WC3 Access are running. End both in Task Manager and start one.
+- The match keys say nothing or wrong things after a game update: the game version changed. Look for a newer WC3 Access.
+- The camera lands beside what you picked on an unusual map: press End again, or use [ and ], which check and correct the camera.
+- A click did nothing and WC3 Access says something covers the game: a Windows pop-up or another program is over the game window. Close it.
+- The log: "%LOCALAPPDATA%\WC3 Access\wc3-access.log" holds every spoken line and key. Send it along when you report a problem.
+
+
+## Uninstall
+
+- With the setup: run it and press U.
+- By hand: close Warcraft III, double-click "Uninstall.cmd" in the WC3 Access folder (it removes winmm.dll from the game folder), then delete the folder.
+
+
+## Limits in 0.2
+
+- Online play has not been tried.
+- Only the selected unit's health is known (from its panel); the scanner does not give health yet.
+- Creep camps are told only while you see the creeps.
+- Tested in skirmishes on Lost Temple with every race, and in the campaign.

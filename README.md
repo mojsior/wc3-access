@@ -4,6 +4,10 @@ Screen reader access for Warcraft III (Battle.net version, Reforged 3.0.1.24371)
 
 WC3 Access is one program, `WC3 Access.exe`, that runs beside the game, as StarCraft II Access does. Start it before or after Warcraft III; it waits for the game, and its keys work only while the game is in front.
 
+**Download:** the latest release on the [Releases page](https://github.com/seanslayer7811/wc3-access/releases/latest): `WC3.Access.Setup.exe` (installs everything, adds a shortcut) or `WC3Access-0.2.zip` (unzip, run `Install.cmd`, start `WC3 Access.exe`).
+
+**Guides:** [How to use](docs/HOW-TO-USE.md) (install, settings, a first skirmish, the campaign, troubleshooting) and [Controls](docs/CONTROLS.md) (every key, in one list). The rest of this page is the full detail.
+
 ## Keys (in any menu)
 - **Up / Down**, or **Tab / Shift+Tab**: previous / next control. Each one is read with its type, value and position ("Water, slider, Medium, 16 of 24").
 - **Home / End**: first / last control.
