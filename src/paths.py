@@ -16,6 +16,12 @@ if FROZEN:
     DATA = os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "WC3 Access", "data")
 else:
     DATA = os.path.join(ROOT, "data")
+# On a new PC the folder is not there yet: without it the cards, build times and gate names
+# could never be saved, and every match would read them again from scratch.
+try:
+    os.makedirs(DATA, exist_ok=True)
+except OSError:
+    pass
 
 
 def resource(*parts):

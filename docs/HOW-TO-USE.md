@@ -11,7 +11,11 @@ The full list of keys is in "Controls" (CONTROLS.md).
 
 - Windows 10 or 11, 64-bit.
 - Warcraft III: Reforged from Battle.net, game version 3.0.1.24371. The match keys read the game's memory at places that belong to this version: after a game patch the menus keep working, but the match keys may need a new WC3 Access.
+- The game's language set to English (in Battle.net, the game's settings, Text Language). WC3 Access reads the game's English texts.
 - A screen reader is optional. Without one, the Windows voice speaks.
+- Nothing else: Python, speech files and everything the program needs are inside WC3 Access.exe. Any screen size works; WC3 Access measures the game window.
+
+The keys [ ] and \ are named for a US keyboard. On another layout they are the keys in the same places (right of P, and below Enter).
 
 
 ## Install
@@ -128,6 +132,7 @@ The first time you start a mission, WC3 Access reads the campaign maps from your
 ## Troubleshooting
 
 - Nothing is said in the menus: check that winmm.dll is in the game's "_retail_\x86_64\BlizzardBrowser" folder (run the installer again with the game closed), and that WC3 Access.exe is running.
+- Windows or your antivirus blocks WC3 Access.exe: it is not signed. In the "Windows protected your PC" box choose More info, then Run anyway; in an antivirus, allow the file.
 - Everything is said twice: two copies of WC3 Access are running. End both in Task Manager and start one.
 - The match keys say nothing or wrong things after a game update: the game version changed. Look for a newer WC3 Access.
 - The camera lands beside what you picked on an unusual map: press End again, or use [ and ], which check and correct the camera.
