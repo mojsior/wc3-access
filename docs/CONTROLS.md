@@ -1,4 +1,4 @@
-# WC3 Access 0.2 - Controls
+# WC3 Access 0.3 - Controls
 
 Every key WC3 Access adds to Warcraft III: Reforged. The keys only work while Warcraft III is the window in front. Keys held with Insert, Caps Lock or the Windows key pass straight through, so your screen reader's own commands keep working.
 
