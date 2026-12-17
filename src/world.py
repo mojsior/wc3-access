@@ -339,7 +339,15 @@ class World:
             now = set(self.p.regions())
             fresh = [r for r in now - self._all_regions if r not in self.unit_regions]
             self._all_regions = now
-        found = self._search(regions + fresh)
+        if fresh:
+            # New memory can also hold new texts: a tooltip's title or a hotkey letter the
+            # game made after the last full search (online, the build list's names and half
+            # its letters were missing until the next one). Those areas join the text areas.
+            extras = {}
+            found = self._search(regions + fresh, extras)
+            self._add_text_regions(fresh, extras)
+        else:
+            found = self._search(regions)
         seen = set()
         found = [t for t in found if not (t.addr in seen or seen.add(t.addr))]
         with self.lock:
@@ -349,6 +357,21 @@ class World:
         if self._quick_n % 60 == 1 or (new and self._quick_n < 400 and len(new) < 6):
             log(f"WORLD quick search {1000 * (time.time() - t0):.0f} ms, {len(found)} things"
                 + (f", new: {', '.join(t.name for t in new[:5])}" if new else ""))
+
+    def _add_text_regions(self, regions, extras):
+        """The areas among these that hold font strings or dialog texts join the ones
+        texts_now and dialog_now look through."""
+        for key, attr in (("fonts", "font_regions"), ("glue", "glue_regions")):
+            got = set()
+            for a in extras.get(key, ()):
+                for base, size in regions:
+                    if base <= a < base + size:
+                        got.add((base, size))
+                        break
+            new = got - getattr(self, attr)
+            if new:
+                setattr(self, attr, getattr(self, attr) | new)
+                log(f"WORLD {len(new)} new {'text' if key == 'fonts' else 'dialog'} areas")
 
     def run(self, stop):
         """Background loop: quick searches of the known areas one after another (a new unit

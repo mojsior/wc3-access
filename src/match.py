@@ -143,6 +143,8 @@ class Match(CardMenu):
         self._watching = False       # the selection and news thread runs
         self._begin_lock = threading.Lock()
         self._begun_at = 0.0
+        self.left_at = 0.0           # when you quit the match from the game's menu
+        self.leaving = False         # quitting: the match's things are going away, say nothing
         self.gathering = {}          # worker addr -> ("mine", mine addr) or ("tree", tree cell)
         self.last_seen = {}          # addr -> the thing as you last saw it (not yours)
         self.neutral_seen = set()    # hostile neutral buildings seen once
@@ -173,6 +175,10 @@ class Match(CardMenu):
     # ------------------------------------------------------------ life
     def start(self):
         threading.Thread(target=self._watch, name="match", daemon=True).start()
+        # The campaign maps' catalog: read (or built, the first time: about a minute of hard
+        # work) now in the menus, not when a match begins. Built at the start of an online
+        # match, it slowed every key and held back the enemy news for that minute.
+        self.campaign.start_loading()
 
     def stop(self):
         self.stop_ev.set()
@@ -188,12 +194,17 @@ class Match(CardMenu):
                 searching = threading.Event()
                 threading.Thread(target=self.world.run, args=(searching,), name="world", daemon=True).start()
                 threading.Thread(target=self._begin, name="begin", daemon=True).start()
+                if not self.active:
+                    # A Battle.net match found or a game started: its loading screen has no
+                    # menu (keys there said only "Nothing to select").
+                    speech.speak("Loading the match", interrupt=False)
             if in_menu and searching is not None and time.time() - self.menus.state_changed > 3:
                 searching.set()
                 searching = None
                 if self.active:
                     log("MATCH over (menus again)")
                 self.active = False
+                self.leaving = False
                 self.me = None
                 self.world.eye_owners = None
                 self.dialog = []
@@ -226,7 +237,11 @@ class Match(CardMenu):
 
     def _begin_now(self):
         me = None
+        self.leaving = False
         for _ in range(30):
+            if self.stop_ev.is_set() or (self.menus.connected and self.menus.menu):
+                self.beginning = False
+                return                    # back in the menus (you quit): no match to begin
             things = self.world.snapshot()
             me = self.world.local_player(things)
             if me is not None:
@@ -307,6 +322,12 @@ class Match(CardMenu):
         label = W.strip_colours(t).strip()
         return f"{label}, key {m.group(1).upper()}" if m else label
 
+    @staticmethod
+    def _quits(t):
+        """A dialog entry that leaves the match: Quit Mission, Exit Game, Disconnect..."""
+        return W.strip_colours(t).strip().lower().startswith(
+            ("quit", "exit game", "disconnect", "leave game", "surrender"))
+
     def _dialog_check(self):
         """The game's own dialogs (F10 menu, Victory / Defeat): said when they open; while
         one is open Up / Down go through its texts and Enter clicks one."""
@@ -320,9 +341,14 @@ class Match(CardMenu):
         if names == [t for _, _, t in self.dialog]:
             self.dialog = items          # places may move a little
             return
+        was = self.dialog
         self.dialog = items
         if not items:
             log("DIALOG closed")
+            if any(self._quits(t) for _, _, t in was):
+                # Closed from a menu that quits (its key, Q or X, pressed in the game): the
+                # match may be ending.
+                self.left_at = max(self.left_at, time.time() - 1)
             return
         keyed = [i for i, (_, _, t) in enumerate(items) if re.search(r"\|[cC][0-9a-fA-F]{8}.\|[rR]", t)]
         self.dialog_index = keyed[0] if keyed else 0
@@ -377,6 +403,8 @@ class Match(CardMenu):
                 if not self.tap(x0 + (r[1] + r[3]) / 2 * u, top + h - (r[0] + r[2]) / 2 * u):
                     return
                 log(f"CLICK dialog {W.strip_colours(t)}")
+                if self._quits(t):
+                    self.left_at = time.time()
                 self.say(self._dialog_label(t), remember=False)
             return
         _, _, t = self.dialog[self.dialog_index]
@@ -404,6 +432,13 @@ class Match(CardMenu):
         say = []
         if self.known and len(self.known) >= 3:
             gone = sum(1 for a, t in self.known.items() if a not in mine or mine[a].tid != t.tid)
+            if gone >= 0.7 * len(self.known) and time.time() - self.left_at < 20:
+                # You quit: the match is being taken down, and the menus come next.
+                log(f"MATCH ending (you quit; {gone} of {len(self.known)} gone)")
+                self.leaving = True
+                self.beginning = True             # no news while it goes
+                self.known = None
+                return
             if gone >= 0.7 * len(self.known):
                 # Nearly all of yours vanished at once: a restart or a loaded game, not a battle.
                 log(f"MATCH restarted or loaded ({gone} of {len(self.known)} gone)")
@@ -852,7 +887,8 @@ class Match(CardMenu):
                     pn = self._panel_name_hp(texts)[0]
                     if pn == sk[0][0].name:
                         self.queue_sync(sk[0][0].addr, texts, pn)
-                if gamewin.in_front() and self.menu_items is None and not self.dialog:
+                if gamewin.in_front() and self.menu_items is None and not self.dialog \
+                        and not self.leaving:
                     name = self._panel_name_hp(texts)[0]
                     if name and name != self.sel_name:
                         self.sel_name = name

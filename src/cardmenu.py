@@ -42,7 +42,7 @@ COMMON_BUTTONS = {((0, 0), "M"): "Move", ((1, 0), "S"): "Stop", ((2, 0), "H"): "
 
 CELL_X0, CELL_DX = 0.636, 0.0435      # cell centres on the 0.8 x 0.6 interface
 CELL_Y0, CELL_DY = 0.113, 0.044
-HOTKEY = re.compile(r"\(\|c[0-9a-fA-F]{8}(.+?)\|r\)")
+HOTKEY = re.compile(r"\(\|[cC][0-9a-fA-F]{8}(.+?)\|[rR]\)")
 VK_ESCAPE, VK_RETURN = 0x1B, 0x0D
 
 
@@ -94,6 +94,7 @@ class CardMenu:
         self.tip_fonts = set()       # font strings that have shown tooltips
         self.tip_wait = 0.12         # how long an empty cell is watched
         self.tip_slowest = 0.0
+        self._read_lettered = False  # the last card read had hotkey letters
         self.menu_token = 0          # changes when a menu opens or closes
         self.menu_reading = False
         self.gather_sent = {}        # worker addr -> when the mod sent it to gather
@@ -237,13 +238,24 @@ class CardMenu:
         title = W.strip_colours(HOTKEY.sub("", tip[0])).strip()
         return (c, r), title, hk, tip[1:]
 
+    def untitled(self, items):
+        """The entries read without their title line (no hotkey in it) on a card with hotkey
+        letters: the game drew the title with a text the mod has not found yet, and the
+        first line read was the description."""
+        if not self._read_lettered:
+            return []
+        return [e for e in items if e[0] is not None and not e[2]]
+
     def read_card(self, on_entry=None):
         items, whole = self._read_card(on_entry)
-        if not items and whole:
+        missing = whole and items and 2 * len(self.untitled(items)) >= len(items)
+        if (not items and whole) or missing:
             # In a new or restarted match the game can draw its tooltips with new text
             # objects in memory the mod has not searched yet: search all memory now (a few
-            # seconds), then read again, waiting longer on each button.
-            log("CARD nothing read: searching memory for the tooltip texts, then reading again")
+            # seconds), then read again, waiting longer on each button. Online (Battle.net)
+            # it can find the descriptions but not the names: the same.
+            log("CARD " + ("names missing" if missing else "nothing read") +
+                ": searching memory for the tooltip texts, then reading again")
             speech.speak("Reading the buttons; the first time in a match takes a few seconds",
                          interrupt=False)
             done = self.world.last_full
@@ -256,10 +268,13 @@ class CardMenu:
             self.tip_fonts = set()
             wait = self.tip_wait
             self.tip_wait = 0.35
+            first_items = items
             try:
                 items, whole = self._read_card(on_entry)
             finally:
                 self.tip_wait = wait
+            if missing and not items:
+                items, whole = first_items, False
         return items, whole
 
     def _read_card(self, on_entry=None):
@@ -278,6 +293,7 @@ class CardMenu:
         # has no letter.
         letter_of = self._letters()
         letters = set(letter_of)
+        self._read_lettered = bool(letters)
         # With letters, only the buttons are visited, one after another: the game shows a
         # tooltip at once when the mouse comes from another button (only the first waits).
         cells = ([(c, r) for r in range(3) for c in range(4) if (c, r) in letters] if letters
@@ -363,6 +379,7 @@ class CardMenu:
                 # The read names a button shown from its letter: in its place.
                 for i, x in enumerate(self.menu_items):
                     if x[0] is not None and tuple(x[0]) == tuple(e[0]):
+                        e = self._keep_name(e, x)
                         self.menu_items[i] = e
                         if i == self.menu_index and x[1] != e[1]:
                             # The one you are on was only "Button, key P": its name now.
@@ -387,6 +404,16 @@ class CardMenu:
                     self.say("Could not read the buttons; press Enter again", remember=False)
             finally:
                 self.menu_reading = False
+            if whole and items and self.untitled(items):
+                # Names still missing: shown with the names known from the hotkey letters,
+                # and not kept (a later read, after the next memory search, names them).
+                log(f"CARD {len(self.untitled(items))} names missing; not kept")
+                named = {tuple(x[0]): x for x in (base or []) if x[0] is not None}
+                items = [self._keep_name(e, named.get(tuple(e[0]))) for e in items]
+                whole = False
+                if token == self.menu_token and self.menu_items is not None:
+                    self.menu_items = [e for e in self.menu_items[:1] if e[0] is None] + items
+                    self.menu_index = min(self.menu_index, len(self.menu_items) - 1)
             if whole and items:
                 self.card_cache[key] = items
                 self._save_cards()
@@ -423,6 +450,14 @@ class CardMenu:
                     except Exception:
                         pass
         threading.Thread(target=work, name="card", daemon=True).start()
+
+    @staticmethod
+    def _keep_name(e, x):
+        """A button read without its title (its first line is the description): the name and
+        key from x (the entry shown from its hotkey letter), the read lines after it."""
+        if e[2] or x is None or not x[2]:
+            return e
+        return tuple(e[0]), x[1], x[2], [e[1]] + list(e[3])
 
     def _settled_letters(self, most=0.3):
         """The card's hotkey letters once the game has drawn all of it (a new card comes in
@@ -483,6 +518,8 @@ class CardMenu:
                 d = json.load(f)
             for k, entries in d.get("cards", {}).items():
                 name, _, sub = k.partition("\x1f")
+                if entries and 2 * sum(1 for e in entries if not e[2]) >= len(entries):
+                    continue      # read without the names (descriptions as names): read again
                 self.card_cache[(name, sub)] = [(tuple(e[0]), e[1], e[2], list(e[3])) for e in entries]
             for (name, _), entries in self.card_cache.items():
                 for e in entries:
