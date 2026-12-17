@@ -823,6 +823,7 @@ class Campaign:
         self._dialogue_run = set()
         self.dest_names = {}          # destructable type id -> name (Gate, Rock Chunks)
         self.build_times = {}         # what each button takes (load_build_times)
+        self.book = None              # every command card button, from the game's data (buttons.Book)
         self.loaded = threading.Event()   # the catalog is there (or failed)
         self.lock = threading.RLock()
 
@@ -838,6 +839,20 @@ class Campaign:
                 k32.SetThreadPriority(k32.GetCurrentThread(), -2)
             except Exception:
                 pass
+            try:
+                # The command card buttons first: the Enter menus name them from it (a
+                # second or two the first time, then from the cache).
+                import buttons
+                game = game_dir(self.pid)
+                obj = buttons.load(game, Casc) if game else {}
+                if len(obj) > 200:
+                    self.book = buttons.Book(obj)
+                else:
+                    # A patch that moved or changed the data files: the menus read the
+                    # game's tooltips from memory instead, as before.
+                    log(f"BUTTONS only {len(obj)} things found in the game's data: menus read from memory")
+            except Exception as e:
+                log(f"BUTTONS failed, menus read from memory: {e!r}")
             try:
                 cat = load_catalog(self.pid)
             except Exception as e:

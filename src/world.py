@@ -136,6 +136,7 @@ class World:
         self._fonts = {}             # role -> address of the font string
         self._fonts_at = 0.0
         self.camera_addr = 0
+        self.hurry = True            # a match is loading: search at full speed (no pauses)
         self.cam_candidates = []     # camera-like objects of the last full search
         self.font_regions = set()
         self.glue_regions = set()
@@ -174,11 +175,12 @@ class World:
             for off in range(0, size, CH):
                 n = min(CH, size - off)
                 budget += n
-                if budget >= CH:
+                if budget >= CH and not self.hurry:
                     # Small reads with a pause between them, so the game is never held up.
+                    # (Not while a match loads: no one plays yet, and every second counts.)
                     budget = 0
                     time.sleep(0.003)
-                while time.time() - self.key_at < 0.12:
+                while time.time() - self.key_at < 0.12 and not self.hurry:
                     time.sleep(0.01)          # a key is being answered: it goes first
                 data = self.p.read(base + off, n)
                 if len(data) < 8:
@@ -186,7 +188,8 @@ class World:
                 arr = np.frombuffer(data, dtype="<u8", count=len(data) // 8)
                 idx = np.flatnonzero(np.isin(arr, want))
                 if not len(idx):
-                    time.sleep(0)
+                    if not self.hurry:
+                        time.sleep(0)
                     continue
                 vals = arr[idx]
                 for i, v in zip(idx.tolist(), vals.tolist()):
@@ -210,7 +213,8 @@ class World:
                     elif extras is not None:
                         extras["fonts" if v == fvt else "cams" if v == cvt
                                else "rects" if v == rvt else "glue"].append(addr)
-                time.sleep(0)
+                if not self.hurry:
+                    time.sleep(0)
             if hit:
                 self.unit_regions.add((base, size))
         self._update_trees(dests)
@@ -358,6 +362,84 @@ class World:
             log(f"WORLD quick search {1000 * (time.time() - t0):.0f} ms, {len(found)} things"
                 + (f", new: {', '.join(t.name for t in new[:5])}" if new else ""))
 
+    def refresh_text_areas(self, most=2.5):
+        """A text-only search of the memory not yet known to hold texts: the areas holding a
+        font string or a dialog text join the text areas. Much quicker than a full search
+        (no units parsed, about a second). For the unit panel and tooltips that the game
+        draws for the first time after the last full search (the first selection of a
+        match). Returns how many areas were added."""
+        lock = self.__dict__.setdefault("_text_lock", threading.Lock())
+        with lock:                            # one at a time (the background one may run)
+            if time.time() - getattr(self, "_text_refresh_at", 0.0) < 3:
+                return getattr(self, "_text_added", 0)    # just done: its result
+            n = self._text_search(most)
+            self._text_added = n
+            self._text_refresh_at = time.time()
+            return n
+
+    def refresh_text_areas_soon(self, delay=0.0, every=10.0):
+        """The same search in the background at low priority, so the texts the game drew
+        lately (a new selection's panel, the command card's letters and tooltips) are known
+        before a key needs them. Not more than once every `every` seconds."""
+        if getattr(self, "_text_bg", False) or time.time() - getattr(self, "_text_bg_at", 0.0) < every:
+            return
+        self._text_bg = True
+        self._text_bg_at = time.time()
+
+        def run():
+            try:
+                k32 = ctypes.windll.kernel32
+                k32.SetThreadPriority(k32.GetCurrentThread(), -2)    # THREAD_PRIORITY_LOWEST
+                time.sleep(delay)
+                self.refresh_text_areas(most=15)
+            except Exception as e:
+                log(f"WORLD background text search failed: {e!r}")
+            finally:
+                self._text_bg = False
+        threading.Thread(target=run, name="texts", daemon=True).start()
+
+    def _text_search(self, most):
+        t0 = time.time()
+        fvt = self.p.base + FONT_VT
+        gvt = self.p.base + GLUE_VT
+        fonts, glue = set(self.font_regions), set(self.glue_regions)
+        add_f, add_g = set(), set()
+        CH = 4 << 20
+        for r in self.p.regions():
+            if time.time() - t0 > most:
+                break
+            need_f, need_g = r not in fonts, r not in glue
+            base, size = r
+            for off in range(0, size, CH):
+                if not (need_f or need_g):
+                    break
+                data = self.p.read(base + off, min(CH, size - off))
+                if len(data) < 8:
+                    continue
+                arr = np.frombuffer(data, dtype="<u8", count=len(data) // 8)
+                if need_f and (arr == fvt).any():
+                    add_f.add(r)
+                    need_f = False
+                if need_g and (arr == gvt).any():
+                    add_g.add(r)
+                    need_g = False
+        if add_f:
+            self.font_regions = self.font_regions | add_f
+        if add_g:
+            self.glue_regions = self.glue_regions | add_g
+        log(f"WORLD text search {1000 * (time.time() - t0):.0f} ms: {len(add_f)} new text areas, "
+            f"{len(add_g)} new dialog areas")
+        return len(add_f) + len(add_g)
+
+    def forget_match(self):
+        """A restarted match: the last one's things and camera are going away."""
+        with self.lock:
+            self.things = []
+        self.camera_skip = (self.camera_addr, time.time())
+        self.camera_addr = 0
+        self.cam_candidates = []
+        self.want_full = True
+
     def _add_text_regions(self, regions, extras):
         """The areas among these that hold font strings or dialog texts join the ones
         texts_now and dialog_now look through."""
@@ -385,16 +467,19 @@ class World:
         while not stop.is_set():
             try:
                 since = time.time() - self.last_full
-                if self.want_full_now or (since > 8 and (
+                if self.want_full_now or (self.hurry and since > (0.3 if not self.things else 1.0)
+                                            and (not self.things or not self.cam_candidates)) or (since > 8 and (
                         since > 30 or not self.unit_regions or self.want_full
                         or (self.things and not self.camera_ok()))):
+                    # (While a match loads and nothing is found yet: again at once, so the
+                    # match is ready the moment the game is.)
                     self.want_full = self.want_full_now = False
                     self.full_search()
                 else:
                     self.quick_search()
             except Exception as e:
                 log(f"WORLD search failed: {e!r}")
-            if stop.wait(0.1 if self.things else 0.5):
+            if stop.wait(0.1 if self.things or self.hurry else 0.5):
                 break
 
     def snapshot(self, hidden=False):
@@ -701,7 +786,10 @@ class World:
 
     def _find_camera(self, addrs, quiet=False):
         best = None
+        skip, skip_at = getattr(self, "camera_skip", (0, 0.0))
         for a in addrs:
+            if a == skip and time.time() - skip_at < 30:
+                continue                      # the restarted match's old camera, still in memory
             d = self.p.read(a, 0x110)
             if len(d) < 0x110:
                 continue                      # gone since the search

@@ -42,6 +42,7 @@ COMMON_BUTTONS = {((0, 0), "M"): "Move", ((1, 0), "S"): "Stop", ((2, 0), "H"): "
 
 CELL_X0, CELL_DX = 0.636, 0.0435      # cell centres on the 0.8 x 0.6 interface
 CELL_Y0, CELL_DY = 0.113, 0.044
+LEVEL_OFF = lambda t: re.sub(r"\s*-?\s*\[Level (?:\d+|%d)\]\.?", "", t or "").strip().lower()
 HOTKEY = re.compile(r"\(\|[cC][0-9a-fA-F]{8}(.+?)\|[rR]\)")
 VK_ESCAPE, VK_RETURN = 0x1B, 0x0D
 
@@ -94,6 +95,10 @@ class CardMenu:
         self.tip_fonts = set()       # font strings that have shown tooltips
         self.tip_wait = 0.12         # how long an empty cell is watched
         self.tip_slowest = 0.0
+        # Unit types whose buttons the game's data named wrong (a custom map's own units):
+        # their menus come from the game's tooltips in memory. With several, the whole match.
+        self.data_off = set()
+        self.data_off_all = False
         self._read_lettered = False  # the last card read had hotkey letters
         self.menu_token = 0          # changes when a menu opens or closes
         self.menu_reading = False
@@ -246,23 +251,32 @@ class CardMenu:
             return []
         return [e for e in items if e[0] is not None and not e[2]]
 
-    def read_card(self, on_entry=None):
+    def read_card(self, on_entry=None, covered=False):
+        """covered: the game's data already named every lettered button (the menu is
+        complete without the tooltips; they only check it)."""
         items, whole = self._read_card(on_entry)
         missing = whole and items and 2 * len(self.untitled(items)) >= len(items)
         if (not items and whole) or missing:
             # In a new or restarted match the game can draw its tooltips with new text
-            # objects in memory the mod has not searched yet: search all memory now (a few
-            # seconds), then read again, waiting longer on each button. Online (Battle.net)
-            # it can find the descriptions but not the names: the same.
-            log("CARD " + ("names missing" if missing else "nothing read") +
-                ": searching memory for the tooltip texts, then reading again")
-            speech.speak("Reading the buttons; the first time in a match takes a few seconds",
-                         interrupt=False)
-            done = self.world.last_full
-            self.world.want_full_now = True
-            t0 = time.time()
-            while self.world.last_full == done and time.time() - t0 < 15 and not self.card_abort:
-                time.sleep(0.1)
+            # objects in memory the mod has not searched yet. First a quick text-only
+            # search (about a second); then, only if that finds nothing and the menu needs
+            # the tooltips, all memory (a few seconds of hard work: online it slowed the
+            # game). Online (Battle.net) it can find the descriptions but not the names.
+            what = "names missing" if missing else "nothing read"
+            if self.card_abort:
+                return items, False
+            if self.world.refresh_text_areas():
+                log(f"CARD {what}: new text areas found, reading again")
+            elif covered:
+                log(f"CARD {what}: the game's data names every button; no memory search")
+                return items, False
+            else:
+                log(f"CARD {what}: searching memory for the tooltip texts, then reading again")
+                done = self.world.last_full
+                self.world.want_full_now = True
+                t0 = time.time()
+                while self.world.last_full == done and time.time() - t0 < 15 and not self.card_abort:
+                    time.sleep(0.1)
             if self.card_abort:
                 return items, False
             self.tip_fonts = set()
@@ -344,19 +358,42 @@ class CardMenu:
         cached = self.card_cache.get(key)
         lets = self._settled_letters()
         base = None
+        # The game's own data names every button at once (buttons.py): by the selected
+        # unit's type, the cell and the hotkey letter drawn on it.
+        named, fill, check, guess = self._from_data(key, lets, shop)
+        guessed = False
+        lettered = {tuple(c) for c, k in lets.items() if len(k) == 1}
+        covered = bool(lettered) and lettered <= {tuple(c) for c in named}
         if lets and (not cached or not self._card_fits(cached, lets)):
             # Not read yet, or the card changed (a new unit to train): its buttons at once
-            # from their hotkey letters and what was read before; the read names the rest.
-            # A card that changed under a button (Battle Stations, Stand Down) is still that
-            # unit's: its own buttons read before name the ones it shares.
-            base = self._from_letters(lets, (cached or []) + (self.card_cache.get((key[0], "")) or []))
+            # from their hotkey letters, the game's data and what was read before; the read
+            # adds the rest. A card that changed under a button (Battle Stations, Stand Down)
+            # is still that unit's: its own buttons read before name the ones it shares.
+            base = self._from_letters(lets, (cached or []) + (self.card_cache.get((key[0], "")) or []),
+                                      named)
             if cached:
                 log(f"CARD {key[0]} changed since it was read: letters {sorted(lets.values())}")
             cached = None
+        elif not lets and not cached and fill:
+            base = []                     # no letters found at all: the data's buttons alone
+        elif not lets and not cached and guess:
+            # No letters found yet (the first menu of a match: the game drew them where the
+            # mod had not searched): the buttons this unit most likely has, from the data, at
+            # once. The read behind replaces them with the card as the game shows it.
+            base = [guess[c] for c in sorted(guess, key=lambda c: (c[1], c[0]))]
+            guessed = True
+        if fill:
+            # Buttons the data says this card always has, whose letters were not found
+            # (online the game made some after the mod's last memory search).
+            if base is not None:
+                base = self._with_fill(base, fill)
+            elif cached:
+                cached = self._with_fill(cached, fill)
         qe = self.queue_entry() if not sub and shop is None else None
         pre = [qe] if qe else []
         log(f"CARD open {key[0]}/{key[1]}: {len(lets)} letters, kept {len(cached or [])}, "
-            f"from letters {len(base or [])}")
+            f"from letters {len(base or [])}, from data {len(named)} named + {len(fill)} unlettered"
+            + (f", {len(guess)} likely (no letters yet)" if guessed else ""))
         if cached and lets and not any(k == "ESC" for k in lets.values()):
             # Kept with Cancel (read while the building worked): not on the card now.
             cached = [e for e in cached if (e[2] or "").upper() != "ESC"] or cached
@@ -394,7 +431,7 @@ class CardMenu:
 
         def work():
             try:
-                items, whole = self.read_card(first)
+                items, whole = self.read_card(first, covered)
             except Exception as e:
                 import traceback
                 log(f"CARD read failed: {e!r} {traceback.format_exc()}")
@@ -404,15 +441,19 @@ class CardMenu:
                     self.say("Could not read the buttons; press Enter again", remember=False)
             finally:
                 self.menu_reading = False
+            if check and items:
+                self._check_data(check, items)
             if whole and items and self.untitled(items):
                 # Names still missing: shown with the names known from the hotkey letters,
                 # and not kept (a later read, after the next memory search, names them).
                 log(f"CARD {len(self.untitled(items))} names missing; not kept")
-                named = {tuple(x[0]): x for x in (base or []) if x[0] is not None}
-                items = [self._keep_name(e, named.get(tuple(e[0]))) for e in items]
+                shown = {tuple(x[0]): x for x in (base or []) if x[0] is not None}
+                items = [self._keep_name(e, shown.get(tuple(e[0]))) for e in items]
                 whole = False
                 if token == self.menu_token and self.menu_items is not None:
-                    self.menu_items = [e for e in self.menu_items[:1] if e[0] is None] + items
+                    have = {tuple(x[0]) for x in self.menu_items if x[0] is not None}
+                    self.menu_items = self._with_fill(
+                        list(self.menu_items), {tuple(e[0]): e for e in items if tuple(e[0]) not in have})
                     self.menu_index = min(self.menu_index, len(self.menu_items) - 1)
             if whole and items:
                 self.card_cache[key] = items
@@ -421,7 +462,9 @@ class CardMenu:
                     self.menu_read_token = token   # the menu's texts are as the game shows now
             if token != self.menu_token or self.menu_items is None:
                 return
-            if not items and whole:
+            if not items and whole and guessed:
+                log("CARD no tooltips read; the data's likely buttons stay")
+            elif not items and whole:
                 self.menu_items = None
                 self.say("No commands. Select one of your units first", remember=False)
             elif not items and not self.menu_items:
@@ -436,12 +479,16 @@ class CardMenu:
                     was = self.entry_text(old_e) if old_e and old_e[0] is not None else None
                 except Exception:
                     was = None
-                new = [e for e in self.menu_items[:1] if e[0] is None] + items
+                new = [e for e in self.menu_items[:1] if e[0] is None] + self._with_fill(items, fill)
                 self.menu_items = new
                 self.menu_index = next((i for i, e in enumerate(new) if e[1] == cur),
                                        min(self.menu_index, len(new) - 1))
                 now_e = new[self.menu_index] if new else None
-                if was is not None and now_e is not None and now_e[0] is not None:
+                if was is not None and now_e is not None and now_e[0] is not None and (
+                        cached or LEVEL_OFF(now_e[1]) != LEVEL_OFF(cur)):
+                    # A kept card that changed, or a name the data did not know (a skill's
+                    # level, the next weapons upgrade): said again. The data's description
+                    # worded a little differently from the tooltip is not news.
                     try:
                         if self.entry_text(now_e) != was:
                             # Read before, different now ("Cannot buy" then a hero came near):
@@ -457,6 +504,8 @@ class CardMenu:
         key from x (the entry shown from its hotkey letter), the read lines after it."""
         if e[2] or x is None or not x[2]:
             return e
+        if x[3]:
+            return x                      # named from the game's data: its costs and description
         return tuple(e[0]), x[1], x[2], [e[1]] + list(e[3])
 
     def _settled_letters(self, most=0.3):
@@ -481,10 +530,101 @@ class CardMenu:
         # different card.
         return lettered == {c: k for c, k in lets.items() if len(k) == 1}
 
-    def _from_letters(self, lets, cached):
+    def _card_kind(self, key):
+        sub = (key[1] or "").lower()
+        if sub == "build list" or sub.startswith(("build", "create")):
+            return "build"
+        if "hero abilit" in sub or sub.startswith("learn"):
+            return "learn"
+        return ""
+
+    def _sel_tid(self, name):
+        """The type id ("opeo") of the unit whose card is open, by the name the panel shows."""
+        for t in (self.menu_shop, self.menu_building):
+            if t is not None and t.name == name:
+                return t.tid.decode("latin1")
+        known = self.sel_known
+        for t in (known[0] if known else []):
+            if name in (t.name, self.hero_names.get(t.addr)):
+                return t.tid.decode("latin1")
+        book = self.campaign.book
+        tid = book.tid_for(name) if book else None
+        if tid:
+            return tid
+        for t in self.world.snapshot():
+            if t.owner == self.me and name in (t.name, self.hero_names.get(t.addr)):
+                return t.tid.decode("latin1")
+        return None
+
+    def _from_data(self, key, lets, shop):
+        """({cell: entry} the game's data names for the lettered cells, {cell: entry} of the
+        buttons it says the card always has, on cells with no letter found)."""
+        book = self.campaign.book
+        if not book or self.data_off_all:
+            return {}, {}, None, {}
+        try:
+            tid = self._sel_tid(key[0])
+            if not tid or tid in self.data_off:
+                return {}, {}, None, {}
+            kind = self._card_kind(key)
+            oids = {}
+            named = book.name_card(tid, kind, lets, oids)
+            fill = {}
+            if kind == "build":           # a build list always shows every building
+                fill = {c: e for c, e in book.whole_card(tid, kind).items() if c not in lets}
+                # A cell with a letter for something else is not free.
+                fill = {c: (c,) + tuple(e[1:]) for c, e in fill.items()}
+            guess = {}
+            if not lets and kind == "" and shop is None and not key[1]:
+                building = self.menu_building is not None or bool(
+                    self.sel_known and len(self.sel_known[0]) == 1
+                    and self.sel_known[0][0].kind == W.KIND_BUILDING)
+                guess = book.likely_card(tid, building)
+            return named, fill, (tid, oids), guess
+        except Exception as e:
+            log(f"CARD data names failed: {e!r}")
+            return {}, {}, None, {}
+
+    def _check_data(self, check, items):
+        """The game's own tooltips against the names the data gave: a name the data does not
+        know for that button means the map changed the unit (a custom game). That unit's
+        menus then come from memory; after a few such units, the whole match's do."""
+        tid, oids = check
+        book = self.campaign.book
+        if not book or tid in self.data_off:
+            return
+        for e in items:
+            oid = oids.get(tuple(e[0])) if e[0] is not None else None
+            if not oid or not e[2]:
+                continue                  # not named by the data, or read without its title
+            if LEVEL_OFF(e[1]) in book.titles(oid):
+                continue
+            self.data_off.add(tid)
+            log(f"CARD the game's data named {tid} wrong at {tuple(e[0])}: {oid} is not "
+                f"{e[1]!r}; its menus come from the game's tooltips now")
+            if len(self.data_off) >= 3 and not self.data_off_all:
+                self.data_off_all = True
+                log("CARD the game's data is off for this map (its own units): every menu "
+                    "comes from the game's tooltips in memory for this match")
+            return
+
+    @staticmethod
+    def _with_fill(entries, fill):
+        """entries and the fill's buttons on cells they do not hold, in card order (a queue
+        line first)."""
+        if not fill:
+            return list(entries)
+        head = [e for e in entries if e[0] is None]
+        rest = [e for e in entries if e[0] is not None]
+        have = {tuple(e[0]) for e in rest}
+        rest += [e for c, e in fill.items() if c not in have]
+        rest.sort(key=lambda e: (e[0][1], e[0][0]))
+        return head + rest
+
+    def _from_letters(self, lets, cached, named=None):
         """Entries for the card now from its hotkey letters: a button read before on that
-        cell with that letter (this card's, else any card's), else the common ones (Move,
-        Stop...), else "Button" with its key."""
+        cell with that letter (this card's), else the one the game's data names there, else
+        any card's, else the common ones (Move, Stop...), else "Button" with its key."""
         old = {(tuple(e[0]), (e[2] or "").upper()): e for e in cached or [] if e[0] is not None}
         out = []
         for r in range(3):
@@ -493,6 +633,8 @@ class CardMenu:
                 if not k:
                     continue
                 e = old.get(((c, r), k))
+                if e is None and named:
+                    e = named.get((c, r))
                 if e is None:
                     seen = self.button_at.get(((c, r), k))
                     # Another card's button only when several cards have it there (Build,
@@ -771,6 +913,11 @@ class CardMenu:
                 self.say(f"Could not select the {self.pick.name}; {why}", remember=False)
                 return
         name = self.selected_name()
+        u = getattr(self, "unverified", None)
+        if not name and u and self.pick is not None and u[0] == self.pick.addr and time.time() - u[2] < 30:
+            # Selected a moment ago, but the panel's texts are not known yet (searched for in
+            # the background): the menu is the pick's.
+            name = u[1]
         if not name:
             self.say("No commands. Select one of your units first", remember=False)
             return
@@ -817,6 +964,13 @@ class CardMenu:
             name = self.selected_name()
             if ok:
                 break
+        if not ok and not name and self.world.refresh_text_areas():
+            for _ in range(10):
+                time.sleep(0.03)
+                ok, _said = self.panel_is(t)
+                name = self.selected_name()
+                if ok:
+                    break
         if not ok:
             log(f"SHOP {t.name}: the panel says {name!r}")
             why = ("it is in the fog; send a unit there to see its goods" if not t.seen

@@ -1,4 +1,4 @@
-# WC3 Access 0.2 - How to use
+# WC3 Access 0.3 - How to use
 
 WC3 Access makes Warcraft III: Reforged playable with a screen reader. It reads the menus and, in a match, tells you what is on the map and lets you give orders from the keyboard. It speaks through NVDA, JAWS or other screen readers (through Tolk), or through the Windows voice when no screen reader is running.
 
@@ -31,7 +31,7 @@ Run the setup again to update, or press U in it to uninstall.
 
 ### By hand, from the zip
 
-1. Download "WC3Access-0.2.zip" from the release page and unzip it to any folder (for example Documents\WC3 Access).
+1. Download "WC3Access-0.3.zip" from the release page and unzip it to any folder (for example Documents\WC3 Access).
 2. Close Warcraft III.
 3. Double-click "Install.cmd" in that folder and answer Yes when Windows asks. It copies one file, winmm.dll, into the game's folder, next to BlizzardBrowser.exe. That file only lets WC3 Access read the menus.
 
@@ -112,7 +112,7 @@ Only what a sighted player could see is told. Enemy units are listed while your 
 
 ### Leaving a match
 
-Press F10 for the game menu; Up and Down go through it and Enter presses. Against the computer, use Quit Mission and start a new game rather than Restart Mission: Warcraft III itself often hangs on "Waiting for host" after a restart. If that happens, WC3 Access tells you and puts Disconnect first: press Enter.
+Press F10 for the game menu; Up and Down go through it and Enter presses. Against the computer, use Quit Mission and start a new game rather than Restart Mission: Warcraft III itself often hangs on "Waiting for host" after a restart. If that happens, WC3 Access tells you and puts Disconnect first: press Enter. When a restart does work, WC3 Access says "Restarting the mission" and is ready again once the new match begins.
 
 
 ## The campaign
@@ -146,9 +146,9 @@ The first time you start a mission, WC3 Access reads the campaign maps from your
 - By hand: close Warcraft III, double-click "Uninstall.cmd" in the WC3 Access folder (it removes winmm.dll from the game folder), then delete the folder.
 
 
-## Limits in 0.2
+## Limits in 0.3
 
-- Online play has not been tried.
+- Online play has been tried in a few Battle.net matches only.
 - Only the selected unit's health is known (from its panel); the scanner does not give health yet.
 - Creep camps are told only while you see the creeps.
 - Tested in skirmishes on Lost Temple with every race, and in the campaign.

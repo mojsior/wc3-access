@@ -42,6 +42,7 @@ the game gets only mouse clicks and its own keys.
                          choosing a building: Ctrl+Down / Up free spots, Enter builds
   Shift+Enter            the game's chat (every key goes to the chat until Enter or Escape)
 """
+import json
 import math
 import os
 import re
@@ -55,6 +56,7 @@ from cardmenu import CardMenu
 import campaign
 import gamewin
 import mouse
+import paths
 import speech
 import world as W
 from log import log
@@ -142,9 +144,12 @@ class Match(CardMenu):
         self.hero_names = {}         # unit address -> a hero's own name, learned from the panel
         self._watching = False       # the selection and news thread runs
         self._begin_lock = threading.Lock()
+        self._cam_lock = threading.Lock()
         self._begun_at = 0.0
         self.left_at = 0.0           # when you quit the match from the game's menu
         self.leaving = False         # quitting: the match's things are going away, say nothing
+        self.restarting = False      # Restart Mission: loading the match again
+        self.dialog_pressed = (0.0, "")   # (when, text) of the dialog entry Enter last pressed
         self.gathering = {}          # worker addr -> ("mine", mine addr) or ("tree", tree cell)
         self.last_seen = {}          # addr -> the thing as you last saw it (not yours)
         self.neutral_seen = set()    # hostile neutral buildings seen once
@@ -190,7 +195,7 @@ class Match(CardMenu):
         while not self.stop_ev.is_set():
             in_menu = self.menus.menu or not self.menus.connected
             off_since = None if in_menu else (off_since or time.time())
-            if off_since and time.time() - off_since > 2 and searching is None:
+            if off_since and time.time() - off_since > 1.0 and searching is None:
                 searching = threading.Event()
                 threading.Thread(target=self.world.run, args=(searching,), name="world", daemon=True).start()
                 threading.Thread(target=self._begin, name="begin", daemon=True).start()
@@ -204,7 +209,9 @@ class Match(CardMenu):
                 if self.active:
                     log("MATCH over (menus again)")
                 self.active = False
+                self.world.hurry = True       # the next match loads: search at full speed
                 self.leaving = False
+                self.restarting = False
                 self.me = None
                 self.world.eye_owners = None
                 self.dialog = []
@@ -238,18 +245,21 @@ class Match(CardMenu):
     def _begin_now(self):
         me = None
         self.leaving = False
-        for _ in range(30):
+        t_end = time.time() + 90
+        while time.time() < t_end:
             if self.stop_ev.is_set() or (self.menus.connected and self.menus.menu):
                 self.beginning = False
+                self.restarting = False
                 return                    # back in the menus (you quit): no match to begin
             things = self.world.snapshot()
             me = self.world.local_player(things)
             if me is not None:
                 break
-            time.sleep(2)
+            time.sleep(0.3)               # the world search finds them: looked at often
         self.beginning = False
         if me is None:
             log("MATCH no units of yours found")
+            self.restarting = False
             return
         self.me = me
         self.world.eye_owners = {me}
@@ -265,13 +275,17 @@ class Match(CardMenu):
         # Read again now your eyes are known: only what they see counts as seen.
         self.world.eye_owners = self._eye_owners()
         if self.campaign.map is None and not self.world.camera():
-            self._wait_for_start()
+            if not self._wait_for_start():
+                self.restarting = False
+                return                    # back to the menus while it loaded
             self._kill_quiet = time.time() + 6
             self.foes_seen = {}
         things = self.world.snapshot()
         self._explore(things)
         self.mines = self._known_mines(things, every=True)
         self.active = True
+        self.restarting = False
+        self.world.hurry = False          # a match is on: the searches give the game way
         if not self._watching:
             self._watching = True
             threading.Thread(target=self._selection_watch, name="selection", daemon=True).start()
@@ -279,6 +293,9 @@ class Match(CardMenu):
         self.recentre("the match started")
         if self.campaign.map is None:
             speech.speak(f"In a match. {len(self._base_list(self.mines))} bases. Control Page Down for the scanner.")
+        # The match's panel, command card and tooltip texts are new: found in the
+        # background now, so the first menu does not wait for them.
+        self.world.refresh_text_areas_soon(delay=1.0, every=0)
         # Objects of the last match can linger in memory for a moment: search again soon.
         self.world.want_full = True
 
@@ -291,14 +308,15 @@ class Match(CardMenu):
         told = False
         while not self.stop_ev.is_set() and time.time() - t0 < 900:
             if self.menus.menu and self.menus.connected:
-                return                        # back to the menus
+                return False                  # back to the menus
             if self.world.recheck_camera() and self.world.camera():
                 log(f"MATCH began after {time.time() - t0:.1f} s")
-                return
+                return True
             if not told and time.time() - t0 > 3:
                 speech.speak("Loaded. Press any key to start", interrupt=False)
                 told = True
             time.sleep(0.2)
+        return not self.stop_ev.is_set()
 
     @staticmethod
     def _message_zone(r):
@@ -325,8 +343,8 @@ class Match(CardMenu):
     @staticmethod
     def _quits(t):
         """A dialog entry that leaves the match: Quit Mission, Exit Game, Disconnect..."""
-        return W.strip_colours(t).strip().lower().startswith(
-            ("quit", "exit game", "disconnect", "leave game", "surrender"))
+        t = W.strip_colours(t).strip().lower()
+        return t == "exit" or t.startswith(("quit", "exit game", "disconnect", "leave game", "surrender"))
 
     def _dialog_check(self):
         """The game's own dialogs (F10 menu, Victory / Defeat): said when they open; while
@@ -345,11 +363,17 @@ class Match(CardMenu):
         self.dialog = items
         if not items:
             log("DIALOG closed")
+            when, pressed = self.dialog_pressed
+            if time.time() - when < 4 and pressed.startswith("restart"):
+                # Restart Mission (its dialog also lists Quit and Exit: not quitting).
+                self._restarting("Restart Mission pressed")
+                return
             if any(self._quits(t) for _, _, t in was):
                 # Closed from a menu that quits (its key, Q or X, pressed in the game): the
                 # match may be ending.
                 self.left_at = max(self.left_at, time.time() - 1)
             return
+        self.card_abort = True            # a button read behind stops: the dialog gets the mouse
         keyed = [i for i, (_, _, t) in enumerate(items) if re.search(r"\|[cC][0-9a-fA-F]{8}.\|[rR]", t)]
         self.dialog_index = keyed[0] if keyed else 0
         text = ". ".join(self._dialog_label(t) for t in names)
@@ -400,7 +424,11 @@ class Match(CardMenu):
             sc = self._screen()
             if sc:
                 left, top, w, h, u, x0 = sc
+                # Noted before the click: the dialog can close (and be seen closed by the
+                # watch) before the click returns.
+                self.dialog_pressed = (time.time(), W.strip_colours(t).strip().lower())
                 if not self.tap(x0 + (r[1] + r[3]) / 2 * u, top + h - (r[0] + r[2]) / 2 * u):
+                    self.dialog_pressed = (0.0, "")
                     return
                 log(f"CLICK dialog {W.strip_colours(t)}")
                 if self._quits(t):
@@ -414,9 +442,32 @@ class Match(CardMenu):
                     "Waiting for host after a restart; Quit Mission and a new game is safer")
         self.say(f"{self._dialog_label(t)}, {self.dialog_index + 1} of {n}{warn}", remember=False)
 
+    def _restarting(self, why, say=True):
+        """Restart Mission: the match loads again. Its old things go, and the new match is
+        found and begun as at the start (its loading screen, then "In a match"). say:
+        False when a restart is only likely (the menus may still come: then nothing)."""
+        log(f"MATCH restarting ({why})")
+        if say:
+            speech.speak("Restarting the mission. Loading the match", interrupt=True)
+        self.restarting = True
+        self.leaving = False
+        self.beginning = True             # no news until the new match is known
+        self.world.hurry = True
+        self.left_at = 0.0
+        self.dialog = []
+        self._reset_match_memory()
+        self.world.forget_match()
+        threading.Thread(target=self._begin, args=(3.0, True), name="begin", daemon=True).start()
+
     def _news(self):
         """Said by itself, about once a second: your units ready and lost, buildings placed,
         enemy kinds seen for the first time, enemies at your buildings, food capped."""
+        if self.leaving and not self.restarting and time.time() - self.left_at > 6 \
+                and not (self.menus.connected and self.menus.menu):
+            # "You quit", but no menus came: the game restarted the mission (its R key, or
+            # a load) and a new match is loading.
+            self._restarting("left the match but no menus came", say=False)
+            return
         if self.beginning:
             return
         # Hidden units too: one that goes out of play for a while (in a burrow or a
@@ -542,6 +593,8 @@ class Match(CardMenu):
         self._identified = None
         # The cards read before stay (checked against the card's hotkey letters when used).
         self.tip_fonts = set()        # the tooltip's text objects are new in a new match
+        self.data_off = set()         # a new match: the game's data is trusted again
+        self.data_off_all = False
         self.gather_sent = {}
         self.gathering = {}
         self.last_seen = {}
@@ -891,6 +944,10 @@ class Match(CardMenu):
                         and not self.leaving:
                     name = self._panel_name_hp(texts)[0]
                     if name and name != self.sel_name:
+                        if time.time() - self._begun_at < 180:
+                            # Early in a match each new selection can draw its card's texts
+                            # somewhere new: looked for in the background.
+                            self.world.refresh_text_areas_soon(delay=0.4)
                         self.sel_name = name
                         line = self.selection_line(texts)
                         speech.speak(line, interrupt=False)
@@ -903,14 +960,25 @@ class Match(CardMenu):
 
     # ------------------------------------------------------------ keys
     def wants(self, vk, ctrl, shift, alt):
-        if not self.active or alt:
-            return False
+        if not self.active or alt or self.restarting:
+            return False              # restarting: keys are the game's (its loading screen)
         if self.chat:
             if vk in (0x0D, 0x1B):
                 self.chat = False
             return False
         if self.dialog and not ctrl and vk in (0x26, 0x28, 0x24, 0x23, 0x0D, 0x20):
             return True
+        if self.dialog and not ctrl and 0x41 <= vk <= 0x5A:
+            # The game's own letter for a dialog entry (R: Restart Mission): the game takes
+            # it; noted, so the dialog closing is understood (a restart is not quitting).
+            for _, _, t in self.dialog:
+                m = re.search(r"\|[cC][0-9a-fA-F]{8}(.)\|[rR]", t)
+                if m and m.group(1).upper() == chr(vk):
+                    self.dialog_pressed = (time.time(), W.strip_colours(t).strip().lower())
+                    break
+            return False
+        if self.leaving and not ctrl and vk in (VK_PRIOR, VK_NEXT, VK_HOME, VK_END, 0x0D):
+            return True                   # said below: the match is ending
         if vk == 0x0D and shift and not ctrl:
             self.chat = True
             return True
@@ -958,9 +1026,13 @@ class Match(CardMenu):
     def _key(self, vk, ctrl, shift, alt):
         t0 = time.time()
         self.world.key_at = t0               # the background search steps aside a moment
+        self._cam_token = getattr(self, "_cam_token", 0) + 1   # a camera check behind: no more clicks
         if vk == 0x0D and shift and self.chat:
             keys.press(0x0D)              # opens the game's chat
             log("CHAT open")
+            return
+        if self.leaving and not self.dialog:
+            self.say("The match is ending", remember=False)
             return
         if self.dialog and not ctrl and vk in (0x26, 0x28, 0x24, 0x23, 0x0D, 0x20):
             self.dialog_key(vk)
@@ -1767,9 +1839,14 @@ class Match(CardMenu):
             cx, cy = (m[0] + m[2]) / 2, (m[1] + m[3]) / 2
             if m != self._cal_rect:
                 self._cal_rect = m
-                self.cal = [0.0, 0.0]      # learned on another map
                 self._cam_edge = None
-                self._mm_samples = ([], [])
+                # What earlier games on this map size and screen taught (saved): the first
+                # End of a match lands at once instead of after two or three clicks.
+                self._mm_key = f"{[round(v) for v in m]}|{left},{top},{w}x{h}"
+                saved = self._mm_load().get(self._mm_key) or {}
+                self.cal = list(saved.get("cal") or [0.0, 0.0])
+                sm = saved.get("samples") or [[], []]
+                self._mm_samples = ([tuple(q) for q in sm[0]], [tuple(q) for q in sm[1]])
         px = x0 + 0.0790 * u + (x - cx) * k + self.cal[0]
         py = top + h - 0.0783 * u - (y - cy) * k + self.cal[1]
         # Learned from where earlier clicks took the camera (the minimap may show only the
@@ -1839,6 +1916,7 @@ class Match(CardMenu):
                 for axis, w, q in ((0, tx, px), (1, ty, py)):
                     self._mm_samples[axis].append((w, q))
                     del self._mm_samples[axis][:-40]
+                self._mm_save()
             if math.hypot(ex, ey) < near:
                 return True
             if self.cutscene or self.world.cinematic():
@@ -1857,6 +1935,89 @@ class Match(CardMenu):
             learned = list(self.cal)
             self.cal[0] = max(-60.0, min(60.0, self.cal[0] - ex * k))
             self.cal[1] = max(-60.0, min(60.0, self.cal[1] + ey * k))
+        return True
+
+    MM_FILE = "minimap.json"
+
+    def _mm_load(self):
+        if getattr(self, "_mm_all", None) is None:
+            try:
+                with open(paths.data(self.MM_FILE), encoding="utf-8") as f:
+                    self._mm_all = json.load(f)
+            except (OSError, ValueError):
+                self._mm_all = {}
+        return self._mm_all
+
+    def _mm_save(self):
+        """The minimap's learned fit, kept for the next game (at most every few seconds)."""
+        key = getattr(self, "_mm_key", None)
+        if not key:
+            return
+        allm = self._mm_load()
+        allm[key] = {"cal": list(self.cal),
+                     "samples": [list(map(list, self._mm_samples[0])), list(map(list, self._mm_samples[1]))]}
+        if time.time() - getattr(self, "_mm_saved_at", 0.0) < 3:
+            return
+        self._mm_saved_at = time.time()
+        try:
+            tmp = paths.data(self.MM_FILE + ".tmp")
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(allm, f)
+            os.replace(tmp, paths.data(self.MM_FILE))
+        except OSError as e:
+            log(f"CAMERA could not save the minimap fit: {e!r}")
+
+    def camera_go(self, x, y, near=160):
+        """End: one minimap click now, the key answered at once; the camera's glide is
+        checked behind, and a second click sent only if it landed far off and no other key
+        came meanwhile (the minimap fit learns from it either way)."""
+        if not gamewin.in_front():
+            return False
+        if self.cutscene:
+            log("CAMERA not moved: a cutscene has the camera")
+            return None
+        cam = self.world.camera()
+        if cam and math.hypot(cam[0][0] - x, cam[0][1] - y) < near:
+            return True                       # already there: no click
+        edge = self._cam_edge
+        if cam and edge and math.hypot(edge[0] - x, edge[1] - y) < 64 and \
+                math.hypot(cam[0][0] - edge[2], cam[0][1] - edge[3]) < 64:
+            return True
+        p = self._minimap_point(x, y)
+        if not p:
+            return False
+        px, py, k = p
+        if not self.tap(px, py):
+            return None
+        self._cam_token = getattr(self, "_cam_token", 0) + 1
+        token = self._cam_token
+
+        def check():
+            try:
+                got = self._camera_settled(cam)
+                if not got:
+                    return
+                tx, ty = got[0][0], got[0][1]
+                log(f"CAMERA wanted {x:.0f},{y:.0f} got {tx:.0f},{ty:.0f} (click {px:.0f},{py:.0f}, checked behind)")
+                if cam and math.hypot(cam[0][0] - tx, cam[0][1] - ty) > 1:
+                    for axis, w, q in ((0, tx, px), (1, ty, py)):
+                        self._mm_samples[axis].append((w, q))
+                        del self._mm_samples[axis][:-40]
+                    self._mm_save()
+                if math.hypot(tx - x, ty - y) < near or token != self._cam_token:
+                    return                    # there, or you have moved on
+                if self.cutscene or self.world.cinematic():
+                    return
+                self.cal[0] = max(-60.0, min(60.0, self.cal[0] - (tx - x) * k))
+                self.cal[1] = max(-60.0, min(60.0, self.cal[1] + (ty - y) * k))
+                with self._cam_lock:
+                    if token == self._cam_token:
+                        self.camera_to(x, y, near)
+                        if token == self._cam_token:
+                            self.recentre()
+            except Exception as e:
+                log(f"CAMERA check failed: {e!r}")
+        threading.Thread(target=check, name="camera", daemon=True).start()
         return True
 
     def _camera_settled(self, before, most=0.45):
@@ -1927,14 +2088,14 @@ class Match(CardMenu):
             # Said at once; the camera glides there meanwhile.
             self.say(f"Camera on {t.name}" if t.tid in (b"strt", b"gone") else
                      f"Camera on the place for {t.name}", remember=False)
-            self.camera_to(t.x, t.y)
+            self.camera_go(t.x, t.y)
             return
         t = self.fog_view(self.pick)
         if not gamewin.in_front():
             self.say("The game is not in front", remember=False)
             return
         self.say(f"Camera on {t.name}", remember=False)
-        if self.camera_to(t.x, t.y) is None:
+        if self.camera_go(t.x, t.y) is None:
             self.say("The camera did not move: something covers the minimap", remember=False)
             return
         self.recentre()                   # the middle of the view: on the pick
@@ -1997,17 +2158,32 @@ class Match(CardMenu):
                 with self.mouse_hold():
                     mouse.box(feet[0] - b, feet[1] - b, feet[0] + b, feet[1] + b)
                 log(f"BOX{' wide' if how == 'wide' else ''} select {t.name} around {feet[0]:.0f},{feet[1]:.0f}")
-            end = time.time() + 0.3
-            while time.time() < end:
-                time.sleep(0.01)
-                ok, _ = self.panel_is(t)
-                if ok:
-                    self.sel_name = self.selected_name()
-                    self.sel_known = ([t], self._panel_sig())
-                    return True
+            if self._panel_wait(t, 0.3):
+                self.sel_name = self.selected_name()
+                self.sel_known = ([t], self._panel_sig())
+                return True
+            if not self.selected_name() and t.owner == self.me:
+                # The panel shows nothing: its texts are new to the mod (the first selection
+                # of a match draws them where it has not searched; a search takes seconds).
+                # A tight box around your own unit's feet selects it: taken as selected now,
+                # the texts looked for in the background (the panel's name is said then).
+                self.world.refresh_text_areas_soon(every=3)
+                log(f"SELECT {t.name}: the panel's texts are not known yet; taken as selected")
+                self.unverified = (t.addr, t.name, time.time())
+                self.sel_known = ([t], self._panel_sig())
+                return True
         log(f"SELECT failed: {t.name}, panel says {self.selected_name()!r}")
         if not escaped and self._clear_target_mode():
             return self.select_unit(t, box_first, anywhere, escaped=True)
+        return False
+
+    def _panel_wait(self, t, secs):
+        """True when the unit panel names t within secs."""
+        end = time.time() + secs
+        while time.time() < end:
+            time.sleep(0.01)
+            if self.panel_is(t)[0]:
+                return True
         return False
 
     def _clear_target_mode(self):
@@ -2232,6 +2408,13 @@ class Match(CardMenu):
             ok, name = self.panel_is(t)
             if ok:
                 break
+        if not ok and not name and self.world.refresh_text_areas():
+            # The panel's texts were new to the mod: looked at again now they are known.
+            for _ in range(10):
+                time.sleep(0.03)
+                ok, name = self.panel_is(t)
+                if ok:
+                    break
         if name:
             self.sel_name = self.selected_name()
         if ok:
