@@ -545,16 +545,20 @@ class World:
     # ------------------------------------------------------------ who am I
     def local_player(self, things):
         """The player's slot: own things are always in sight, an enemy's seldom all of them.
-        Of the slots whose things are all in sight, the one with the most."""
-        total, seen = {}, {}
+        Of the slots whose things are all in sight, one with a hero (a campaign mission gives
+        you yours; the units waiting for it can be more: Thrall and the grunts of the first
+        Prologue mission), then the one with the most."""
+        total, seen, heroes = {}, {}, set()
         for t in things:
             if t.owner < 24 and t.kind != KIND_ITEM:
                 total[t.owner] = total.get(t.owner, 0) + 1
                 if t.seen:
                     seen[t.owner] = seen.get(t.owner, 0) + 1
+                if t.kind != KIND_BUILDING and t.tid[:1].isupper():
+                    heroes.add(t.owner)
         whole = [o for o in total if seen.get(o, 0) == total[o]]
         if whole:
-            return max(whole, key=total.get)
+            return max(whole, key=lambda o: (o in heroes, total[o]))
         return max(seen, key=seen.get) if seen else None
 
     # ------------------------------------------------------------ screen text

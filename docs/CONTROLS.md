@@ -1,4 +1,4 @@
-# WC3 Access 0.3 - Controls
+# WC3 Access 0.4 - Controls
 
 Every key WC3 Access adds to Warcraft III: Reforged. The keys only work while Warcraft III is the window in front. Keys held with Insert, Caps Lock or the Windows key pass straight through, so your screen reader's own commands keep working.
 
@@ -35,7 +35,7 @@ The scanner lists what you can see on the map, nearest to your main base first. 
 
 - Ctrl+Page Down / Ctrl+Page Up: next / previous category. Categories: Units, Buildings, Enemies, Resources, Creeps, Neutral, Items. In the campaign also Allies and Objectives. Empty categories are skipped.
 - Shift+Page Down / Shift+Page Up: next / previous subcategory (for example Units: All, Heroes, Army, Air, Workers, then each kind).
-- Page Down / Page Up: next / previous thing in the list.
+- Page Down / Page Up: next / previous thing in the list. Gold mines and trees go from the nearest to your main base to the farthest. The list stops at both ends and says "Top" or "Bottom".
 - Ctrl+Home / Ctrl+End: first / last thing in the list.
 - Shift+Down / Shift+Up: next / previous base on the map (every gold mine and start position). The base becomes the pick.
 - End: move the camera to the pick.

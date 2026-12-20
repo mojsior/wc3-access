@@ -1,4 +1,4 @@
-# WC3 Access 0.3 - How to use
+# WC3 Access 0.4 - How to use
 
 WC3 Access makes Warcraft III: Reforged playable with a screen reader. It reads the menus and, in a match, tells you what is on the map and lets you give orders from the keyboard. It speaks through NVDA, JAWS or other screen readers (through Tolk), or through the Windows voice when no screen reader is running.
 
@@ -31,7 +31,7 @@ Run the setup again to update, or press U in it to uninstall.
 
 ### By hand, from the zip
 
-1. Download "WC3Access-0.3.zip" from the release page and unzip it to any folder (for example Documents\WC3 Access).
+1. Download "WC3Access-0.4.zip" from the release page and unzip it to any folder (for example Documents\WC3 Access).
 2. Close Warcraft III.
 3. Double-click "Install.cmd" in that folder and answer Yes when Windows asks. It copies one file, winmm.dll, into the game's folder, next to BlizzardBrowser.exe. That file only lets WC3 Access read the menus.
 
@@ -73,7 +73,7 @@ When the match starts you hear something like "In a match. 12 bases. Control Pag
 
 - Ctrl+Page Down changes the category: Units, Buildings, Enemies, Resources, Creeps, Neutral, Items.
 - Shift+Page Down changes the subcategory, for example Workers or Heroes.
-- Page Down and Page Up go through the things in the list, nearest to your main base first: "Peon, at B1, 2 of 5".
+- Page Down and Page Up go through the things in the list, nearest to your main base first: "Peon, at B1, 2 of 5". The list stops at both ends and says "Top" or "Bottom".
 - Shift+Down and Shift+Up go through the bases on the map: "B2 of 6, not seen, 3200 north-east of your main".
 - End moves the camera to what you picked. Home selects it.
 
@@ -121,12 +121,14 @@ The campaign menus read like the others: each campaign, chapter and mission with
 
 In a mission:
 
-- The Objectives category in the scanner lists your open quests at their place on the map, even through the fog. End moves the camera there; Enter reads all of the quest's objectives.
+- The Objectives category in the scanner lists every open objective at its own place on the map, even through the fog. End moves the camera there; Enter reads all of the quest's objectives.
+- When an objective has several places (four obelisks, six altars), its entry is at the next one. The Places subcategory (Shift+Page Down) lists them all, the ones you have not been to yet first.
+- Something to build or train says "at your base". Conditions like "Arthas must survive" have no place.
 - Ctrl+F7 reads your open objectives; Ctrl+Shift+F7 reads all of them.
 - Quest messages and dialogue are spoken as they appear.
 - Allies are in their own Allies category, never among the enemies.
 
-The first time you start a mission, WC3 Access reads the campaign maps from your own game install to learn their quests. This takes about 10 seconds, once. Start WC3 Access before the mission: after loading a saved game, quests told before the save are not known.
+The first time you start a mission, WC3 Access reads the campaign maps from your own game install to learn their quests. This takes about 20 seconds, once. Start WC3 Access before the mission: after loading a saved game, quests told before the save are not known.
 
 
 ## Troubleshooting
@@ -146,7 +148,7 @@ The first time you start a mission, WC3 Access reads the campaign maps from your
 - By hand: close Warcraft III, double-click "Uninstall.cmd" in the WC3 Access folder (it removes winmm.dll from the game folder), then delete the folder.
 
 
-## Limits in 0.3
+## Limits in 0.4
 
 - Online play has been tried in a few Battle.net matches only.
 - Only the selected unit's health is known (from its panel); the scanner does not give health yet.

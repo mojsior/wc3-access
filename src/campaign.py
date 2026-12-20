@@ -27,12 +27,15 @@ import struct
 import threading
 import time
 import zlib
+from collections import Counter
 
 import mpq
 import paths
 from log import log
+from questfix import FIXES
+from questscript import ASIDE, BUILD, KILL, Places, Script, cond_vars, find_paths, flat, parse_expr, suppose, uniq, weigh
 
-CACHE_VERSION = 9
+CACHE_VERSION = 10
 CACHE = "campaign-catalog.json"
 
 
@@ -174,7 +177,7 @@ COLOR_WORDS = [("light blue", 9), ("dark green", 10), ("red", 0), ("blue", 1), (
 # Objectives that are a standing condition, not a place to go: "Arthas must survive",
 # "The timer must not reach 0:00", "Survive for 30 minutes".
 STANDING = re.compile(r"\bmust (?:survive|not)\b|\bsurvive\b|\btimer\b|\bbefore time\b"
-                      r"|\bmust be (?:kept|alive)\b|\bmagic attacks\b", re.I)
+                      r"|\bmust be (?:kept|alive)\b|\bno more than\b|\bhide from\b|\bavoid\b|\bdo not\b|\bdelay\b|\bmagic attacks\b", re.I)
 FUNC = re.compile(r"^function (\w+) takes [^\n]*\n(.*?)^endfunction", re.M | re.S)
 
 
@@ -246,6 +249,11 @@ def _player_vars(script):
     return {v: e.pop() for v, e in held.items() if len(e) == 1}
 
 
+# A line of a script that may be a step for the quests (most are not: a quick look first).
+STEPS = re.compile(r"Quest|^set |PingMinimap|Alliance|Fog|Transmission|PlayDialogue|TriggerExecute|QueuedTrigger|"
+                   r"call Trig_|^return\b|TriggerSleepAction|PolledWait")
+
+
 def parse_map(script, wts_text, w3i):
     """One map's catalog entry (a dict, kept as JSON)."""
     wts = _wts(wts_text)
@@ -267,11 +275,12 @@ def parse_map(script, wts_text, w3i):
     info = {"name": plain(name).strip(), "quests": {}, "funcs": {}, "triggers": {},
             "messages": [], "dialogue": {}, "dialogue_fn": {}, "rects": {}, "units": {},
             "placed": [], "users": [], "starts": [], "uvars": {}, "fnplaces": {}, "qplaces": {},
-            "iplaces": {}, "dplaces": {}, "colors": {}, "dests": []}
+            "iplaces": {}, "dplaces": {}, "callers": {}, "marked": [], "colors": {}, "dests": []}
     # Destructables the script uses (a gate it checks, a cage it opens): [tid, x, y].
+    uses = Counter(re.findall(r"\bgg_dest_\w+", script))
     for v, tid, x, y in re.findall(r"set (gg_dest_\w+)\s*=\s*\w*CreateDestructable\w*\(\s*'(\w{4})'\s*,\s*"
                                    + NUM + r"\s*,\s*" + NUM, script):
-        if len(re.findall(r"\b" + v + r"\b", script)) > 2:
+        if uses[v] > 2:
             info["dests"].append([tid, round(float(x)), round(float(y))])
     # Player colours, for "Destroy the green Undead base": colour -> players given it.
     for n, c in re.findall(r"SetPlayerColor\(\s*Player\((\d+)\)\s*,\s*ConvertPlayerColor\((\d+)\)", script):
@@ -286,9 +295,14 @@ def parse_map(script, wts_text, w3i):
     for r, a, b, c, d in re.findall(r"set (gg_rct_\w+)\s*=\s*Rect\(\s*" + NUM + r"\s*,\s*" + NUM
                                     + r"\s*,\s*" + NUM + r"\s*,\s*" + NUM, script):
         info["rects"][r] = [(float(a) + float(c)) / 2, (float(b) + float(d)) / 2]
-    for u, tid, x, y in re.findall(r"set (gg_unit_\w+)\s*=\s*(?:Blz)?CreateUnit\w*\(\s*\w+\s*,\s*'(\w{4})'\s*,\s*"
-                                   + NUM + r"\s*,\s*" + NUM, script):
-        info["units"][u] = [tid, float(x), float(y)]
+    for fn, body in FUNC.findall(script):
+        owner = re.search(r"player p\s*=\s*Player\((\w+)\)", body)
+        owner = _player(f"Player({owner.group(1)})") if owner else None
+        for u, who, tid, x, y in re.findall(
+                r"set (gg_unit_\w+)\s*=\s*(?:Blz)?CreateUnit\w*\(\s*([^,]+?)\s*,\s*'(\w{4})'\s*,\s*"
+                + NUM + r"\s*,\s*" + NUM, body):
+            n = owner if who == "p" else _player(who)
+            info["units"][u] = [tid, float(x), float(y)] + ([n] if n is not None else [])
     # Global unit variables set to a preplaced unit (set udg_Grom = gg_unit_Ogrh_0030): the
     # triggers name the unit through them.
     for v, u in re.findall(r"set (udg_\w+)\s*=\s*(gg_unit_\w+)", script):
@@ -316,15 +330,20 @@ def parse_map(script, wts_text, w3i):
             info["dialogue"][norm(strs[1])] = [strs[0], strs[1]]
 
     quests = info["quests"]
+    sc = Script(script)
+    made = []                          # every step so far (a quest's key changes when it is kept)
     qn = 0
-    for fn, body in FUNC.findall(script):
-        ops = []
+    for fn in sc.bodies:
         cur_q = cur_i = None
         points = {}
-        for line in body.splitlines():
-            line = line.strip()
-            if not line or line.startswith("//"):
-                continue
+
+        def step(line):
+            """The step a line of the script is for the quests, or None."""
+            nonlocal qn, cur_q, cur_i
+            if not STEPS.search(line):
+                return None
+            if "Quest" not in line and not line.startswith("set "):
+                return other(line)
             m = re.search(r"CreateQuestBJ\(\s*(\w+)\s*,\s*" + STR + r"\s*,\s*" + STR, line)
             if m:
                 qn += 1
@@ -333,29 +352,30 @@ def parse_map(script, wts_text, w3i):
                                  "desc": plain(s(m.group(3))).strip(),
                                  "required": "_REQ_" in m.group(1), "items": {}, "order": qn}
                 if m.group(1).endswith("_DISCOVERED") and not m.group(1).endswith("UNDISCOVERED"):
-                    ops.append(["disc", cur_q])
-                continue
+                    return ["disc", cur_q]
+                return None
             m = re.match(r"set (\w+)\s*=\s*GetLastCreatedQuestBJ\(\)", line)
             if m and cur_q and cur_q in quests:
                 quests[m.group(1)] = quests.pop(cur_q)
-                for op in ops:
-                    if op[1] == cur_q:
+                for op in made:
+                    if op[1:2] == [cur_q]:
                         op[1] = m.group(1)
                 cur_q = m.group(1)
-                continue
+                return None
             m = re.search(r"CreateQuestItemBJ\(\s*([\w()]+)\s*,\s*" + STR, line)
             if m:
-                q = cur_q if m.group(1).startswith("GetLastCreatedQuest") else m.group(1)
-                cur_i = f"{fn}#i{len(ops)}#{q}"
-                ops.append(["item", q, cur_i, plain(s(m.group(2))).strip()])
-                continue
+                q = m.group(1)
+                if q.startswith("GetLastCreatedQuest"):     # made here, else by a function before
+                    q = cur_q or next(reversed(quests), None)
+                cur_i = f"{fn}#i{len(made)}#{q}"
+                return ["item", q, cur_i, plain(s(m.group(2))).strip()]
             m = re.match(r"set (\w+)\s*=\s*GetLastCreatedQuestItemBJ\(\)", line)
             if m and cur_i:
-                for op in ops:
+                for op in made:
                     if op[0] == "item" and op[2] == cur_i:
                         op[2] = m.group(1)
                 cur_i = m.group(1)
-                continue
+                return None
             m = re.search(r"Quest(Set|ItemSet)(Discovered|Completed|Failed)BJ\(\s*(\w+)\s*,\s*(true|false)", line)
             if m:
                 kind = {"Discovered": "disc", "Completed": "done", "Failed": "fail"}[m.group(2)]
@@ -363,66 +383,149 @@ def parse_map(script, wts_text, w3i):
                     kind = "idone" if m.group(4) == "true" else "iundone"
                 elif m.group(4) == "false":
                     kind = "un" + kind
-                ops.append([kind, m.group(3)])
-                continue
+                return [kind, m.group(3)]
             m = re.search(r"QuestItemSetDescriptionBJ\(\s*(\w+)\s*,\s*" + STR, line)
             if m:
-                ops.append(["itext", m.group(1), plain(s(m.group(2))).strip()])
-                continue
+                return ["itext", m.group(1), plain(s(m.group(2))).strip()]
             m = re.search(r"QuestSetDescriptionBJ\(\s*(\w+)\s*,\s*" + STR, line)
             if m:
-                ops.append(["qtext", m.group(1), plain(s(m.group(2))).strip()])
-                continue
+                return ["qtext", m.group(1), plain(s(m.group(2))).strip()]
             m = re.search(r"QuestSetEnabledBJ\(\s*(true|false)\s*,\s*(\w+)", line)
             if m:
-                ops.append(["show" if m.group(1) == "true" else "hide", m.group(2)])
-                continue
+                return ["show" if m.group(1) == "true" else "hide", m.group(2)]
             m = re.search(r"QuestMessageBJ\(\s*[^,]+,\s*(\w+)\s*,\s*" + STR, line)
             if m:
-                text = s(m.group(2))
-                ops.append(["msg", m.group(1), text])
-                info["messages"].append([norm(text), fn])
-                continue
+                return ["msg", m.group(1), s(m.group(2))]
             m = re.match(r"set (\w+)\s*=\s*(.*)$", line)
             if m:
                 p = _point(m.group(2), info, points)
                 if p:
                     points[m.group(1)] = p
-                continue
+                elif m.group(1).startswith("udg_"):
+                    return ["set", m.group(1), sc.num(parse_expr(m.group(2)))]
+                return None
+            return other(line)
+
+        def other(line):
+            """The steps that name no quest."""
             m = re.search(r"PingMinimap\w*\(\s*[^,]+,\s*(.*)$", line)
             if m:
                 arg = m.group(1)
                 xy = re.match(NUM + r"\s*,\s*" + NUM, arg)
                 p = [float(xy.group(1)), float(xy.group(2))] if xy else _point(arg, info, points)
-                if p:
-                    ops.append(["ping", p[0], p[1], _unit_ref(arg, info) or ""])
-                continue
+                return ["ping", p[0], p[1], _unit_ref(arg, info) or ""] if p else None
             a = _alliance(line) if "Alliance" in line else None
             if a:
-                ops.append(a)
-                continue
+                return a
             if "FogMaskEnable" in line or "FogEnable" in line:
                 m = re.search(r"(FogMaskEnable|FogEnable)(On|Off)\(|(FogMaskEnable|FogEnable)\(\s*(true|false)", line)
                 if m:
                     which = m.group(1) or m.group(3)
                     on = m.group(2) == "On" if m.group(2) else m.group(4) == "true"
-                    ops.append(["fog", "mask" if which == "FogMaskEnable" else "fog", on])
-                continue
+                    return ["fog", "mask" if which == "FogMaskEnable" else "fog", on]
+                return None
             for snd in re.findall(r"gg_snd_\w+", line) if ("Transmission" in line or "PlayDialogue" in line) else ():
                 said = sounds.get(snd)
                 if said and said[1]:
                     info["dialogue_fn"][norm(said[1])] = fn
-            m = re.search(r"(?:Conditional)?TriggerExecute\w*\(\s*(gg_trg_\w+)\s*\)", line)
+            m = re.search(r"(?:Conditional)?TriggerExecute\w*\(\s*(gg_trg_\w+)\s*\)|"
+                          r"QueuedTriggerAddBJ\(\s*(gg_trg_\w+)", line)
             if m:
-                ops.append(["exec", m.group(1)])
-                continue
+                return ["exec", m.group(1) or m.group(2)]
             m = re.match(r"call (Trig_\w+)\(\s*\)", line)
             if m:
-                ops.append(["call", m.group(1)])
-        if ops:
-            info["funcs"][fn] = ops
-    _places(script, info)
+                return ["call", m.group(1)]
+            if re.match(r"return\b", line):
+                return ["ret"]
+            if re.search(r"call (?:TriggerSleepAction|PolledWait)\(", line):
+                return ["wait"]
+            return None
+
+        def nodes(stmts):
+            out = []
+            for st in stmts:
+                if st[0] == "line":
+                    op = step(st[1])
+                    if op:
+                        made.append(op)
+                        out.append(op)
+                    continue
+                arms = [(sc.cond(parse_expr(c)), nodes(body)) for c, body in st[1]]
+                els = nodes(st[2])
+                for c, body in reversed(arms):
+                    els = [["if", c, body, els]]
+                out += els
+            # Two objectives made one after the other under one name: the name is the last one's.
+            last = {}
+            for op in out:
+                if op[0] == "item":
+                    if op[2] in last:
+                        last[op[2]][2] += f"#first{len(made)}"
+                    last[op[2]] = op
+            return out
+        if re.search(r"Func\d+C$", fn):
+            continue                   # a condition's function
+        tree = nodes(sc.tree(fn))
+        if tree:
+            info["funcs"][fn] = tree
+    _prune(info["funcs"])
+    for fn, tree in info["funcs"].items():
+        for path, op in find_paths(tree, lambda n: n[0] == "msg"):
+            info["messages"].append([norm(op[2]), fn, path])
+            # Some show what is done only by its colour, grey (gone in what the game draws).
+            grey = [norm(m).lstrip("- ") for m in re.findall(r"\|cff(?:666666|808080)\s*(-[^|\r\n]*)", op[2], re.I)]
+            if grey:
+                info.setdefault("grey", {})[norm(op[2])] = grey
+    _places(sc, info)
     return info
+
+
+def _prune(funcs):
+    """Only what matters for the quests: no variables no condition weighs, no empty branches."""
+    used = set()
+    while True:
+        n = len(used)
+
+        def look(tree):
+            some = False
+            for x in tree:
+                if x[0] == "if":
+                    a, b = look(x[2]), look(x[3])
+                    if a or b:
+                        cond_vars(x[1], used)
+                        some = True
+                elif x[0] == "set":
+                    if x[1] in used:
+                        cond_vars(x[2], used)
+                        some = True
+                elif x[0] != "wait":
+                    some = True
+            return some
+        for tree in funcs.values():
+            look(tree)
+        if len(used) == n:
+            break
+
+    def cut(tree):
+        out = []
+        for x in tree:
+            if x[0] == "if":
+                a, b = cut(x[2]), cut(x[3])
+                if any(y[0] != "wait" for y in a + b):
+                    out.append(["if", x[1], a, b])
+            elif x[0] == "set" and x[1] not in used:
+                continue
+            elif x[0] == "wait" and out and out[-1] == x:
+                continue
+            else:
+                out.append(x)
+        return out
+    for fn in list(funcs):
+        tree = cut(funcs[fn])
+        if any(x[0] not in ("ret", "wait") for x in flat(tree)):
+            funcs[fn] = tree
+        else:
+            del funcs[fn]
 
 
 def _unit_ref(expr, info):
@@ -434,125 +537,139 @@ def _unit_ref(expr, info):
     return None
 
 
-def _refs(text, info):
-    """Places a piece of script names: [x, y, unit] for preplaced units (straight or through
-    a udg_ variable), [x, y, ""] for the map's areas (gg_rct_) and [0, 0, "type:xxxx"] for a
-    kind of unit it checks for (GetUnitTypeId(...) == 'etol': every Tree of Life)."""
-    out = [[0, 0, "type:" + tid] for tid in
-           re.findall(r"GetUnitTypeId\(\w+\(\)\)\s*==\s*'(\w{4})'", text)]
-    # A player whose units it counts or whose deaths it waits for: that player's buildings.
-    out += [[0, 0, "player:" + n] for n in
-            re.findall(r"GetUnitsOfPlayer\w*\(\s*Player\((\d+)\)", text)
-            + re.findall(r"Player\((\d+)\)\s*,\s*EVENT_PLAYER_UNIT_DEATH", text)]
-    for tok in re.findall(r"\b(gg_unit_\w+|gg_rct_\w+|udg_\w+)\b", text):
-        if tok.startswith("gg_rct_"):
-            c = info["rects"].get(tok)
-            if c:
-                out.append([round(c[0]), round(c[1]), ""])
-            continue
-        u = info["uvars"].get(tok, tok)
-        if u in info["units"]:
-            _, x, y = info["units"][u]
-            out.append([round(x), round(y), u])
-    return out
-
-
-def _places(script, info):
-    """Where each quest is: the places its triggers point at (pings, the units and areas in
-    their events and conditions), and those of the triggers that run them (a story trigger
-    pings the towers, then runs the quest trigger that names them)."""
-    bodies = dict(FUNC.findall(script))
-    events, conds = {}, {}
-    for trig, rest in re.findall(r"call TriggerRegister\w+\(\s*(gg_trg_\w+)\s*,([^\n]*)", script):
-        events.setdefault(trig, []).extend(_refs(rest, info))
-    for trig, fn in re.findall(r"TriggerAddCondition\(\s*(gg_trg_\w+)\s*,\s*Condition\(\s*function\s+(\w+)", script):
-        conds.setdefault(trig, []).extend(_refs(bodies.get(fn, ""), info))
-    trig_of = {fn: trig for trig, fn in info["triggers"].items()}
-
-    def own(fn):
-        out = [[round(op[1]), round(op[2]), op[3] if len(op) > 3 else ""]
-               for op in info["funcs"].get(fn, []) if op[0] == "ping"]
-        trig = trig_of.get(fn)
-        if trig:
-            out += events.get(trig, []) + conds.get(trig, [])
-        return out
-    callers = {}
-    for fn, body in bodies.items():
-        for trig in re.findall(r"(?:TriggerExecute\w*|QueuedTriggerAddBJ|TriggerEvaluate)\(\s*(gg_trg_\w+)", body):
-            if trig in info["triggers"]:
-                callers.setdefault(info["triggers"][trig], []).append(fn)
-        for f in re.findall(r"call (Trig_\w+)\(\s*\)", body):
-            callers.setdefault(f, []).append(fn)
-
-    def uniq(ps):
-        seen, out = set(), []
-        for p in ps:
-            k = (p[0] // 64, p[1] // 64, p[2])
-            if k not in seen:
-                seen.add(k)
-                out.append(p)
-        return out
-    def done_at(fn):
-        """Where what runs fn happens: the areas entered and units met or killed in the
-        events of fn's trigger or of the triggers that run it (up to four steps up), else
-        the units their conditions name, else what they ping."""
-        found = {"ev": [], "cond": [], "ping": []}
-        level, seen = [fn], {fn}
-        for _ in range(5):
-            for f in level:
-                trig = trig_of.get(f)
-                if trig:
-                    found["ev"] += [p for p in events.get(trig, []) if not p[2].startswith("player:")]
-                    found["cond"] += conds.get(trig, [])
-                found["ping"] += [[round(op[1]), round(op[2]), op[3] if len(op) > 3 else ""]
-                                  for op in info["funcs"].get(f, []) if op[0] == "ping"]
-            if found["ev"]:
-                break
-            level = [c for f in level for c in callers.get(f, []) if c not in seen]
-            seen.update(level)
-            if not level:
-                break
-        return uniq(found["ev"] or found["cond"] or found["ping"])
-
-    item_of = {}
-    for fn, ops in info["funcs"].items():
-        for op in ops:
+def _places(sc, info):
+    """Where each quest and objective is: see questscript.Places. Kept in the map's entry:
+    iplaces {objective: places}, dplaces {quest: places}, and callers {function: [the one
+    function that runs it, where in it]}."""
+    user = info["users"][0] if len(info["users"]) == 1 else None
+    pl = Places(sc, info, user)
+    funcs = info["funcs"]
+    text_of, quest_of, sites = {}, {}, {}
+    for fn, tree in funcs.items():
+        for op in flat(tree):
             if op[0] == "item":
-                item_of[op[2]] = op[1]
-    for fn, ops in info["funcs"].items():
-        quests = set()
-        for op in ops:
-            if op[0] in ("disc", "done", "fail", "undisc", "undone", "unfail", "show"):
-                quests.add(op[1])
-            elif op[0] in ("idone", "iundone", "itext"):
-                if op[1] in item_of:
-                    quests.add(item_of[op[1]])
-            elif op[0] == "item":
-                quests.add(op[1])
-        for op in ops:
-            if op[0] == "idone" or op[0] == "done":
-                key = "iplaces" if op[0] == "idone" else "dplaces"
-                if op[1] not in info[key]:
-                    got = done_at(fn)
-                    if got:
-                        info[key][op[1]] = got
-        if not quests:
+                text_of[op[2]], quest_of[op[2]] = op[3], op[1]
+    for k, q in info["quests"].items():
+        text_of[k] = q["title"]
+    for fn in sc.bodies:
+        if ASIDE.search(fn):
             continue
-        # Its own places and its callers'; when none, their callers' (up to three steps).
-        here, level, seen = own(fn), [fn], {fn}
-        for _ in range(3):
-            level = [c for f in level for c in callers.get(f, []) if c not in seen]
-            seen.update(level)
-            got = [p for c in level for p in own(c)]
-            here += got
-            if here or not level:
-                break
-        here = uniq(here)
-        if here:
-            info["fnplaces"][fn] = here
-            for q in quests:
-                if q in info["quests"]:
-                    info["qplaces"][q] = uniq(info["qplaces"].get(q, []) + here)
+        for line, guards in sc.lines(fn):
+            m = re.search(r"Quest(?:Item)?SetCompletedBJ\(\s*(\w+)\s*,\s*true", line)
+            if m:
+                sites.setdefault(m.group(1), []).append((fn, guards))
+    # An objective the script never marks done by itself: done with its quest.
+    for k, q in quest_of.items():
+        if k not in sites and q in sites:
+            sites[k] = sites[q]
+    count = {}
+
+    def place(k, at):
+        icons, refs = [], []
+        for fn, guards in at:
+            i, r = pl.chain(fn, guards)
+            icons += i
+            refs += r
+        got = uniq(pl.choose(text_of[k], icons, refs))
+        if got:
+            info["iplaces" if k in quest_of else "dplaces"][k] = got[:24]
+            if got == uniq(icons):
+                info["marked"].append(k)
+    for k, at in sites.items():
+        for fn, _ in at:
+            if k in quest_of:
+                count.setdefault(fn, set()).add(k)
+    for k, at in sites.items():
+        if k not in text_of or STANDING.search(text_of[k]):
+            continue
+        # The trigger that completes it alone tells more than one that completes everything.
+        least = min(len(count.get(fn, ())) for fn, _ in at)
+        place(k, [a for a in at if len(count.get(a[0], ())) == least])
+    # The markers the game puts up as it tells the quest, for objectives not placed above.
+    for fn, tree in funcs.items():
+        told = {op[1] for op in flat(tree) if op[0] == "disc"}
+        if not told:
+            continue
+        near = [fn] + [c for c, _ in pl.callers.get(fn, ())]
+        near += [f for f, cs in pl.callers.items() if any(c == fn for c, _ in cs)]
+        icons = uniq([r for f in near for v in pl.icon_on.get(f, ()) for r in pl.icon(v)])
+        if not icons:
+            continue
+        for q in told:
+            if q not in info["dplaces"] and q in info["quests"]:
+                info["dplaces"][q] = icons[:24]
+            for k, of in quest_of.items():
+                if of == q and k not in info["iplaces"] and not STANDING.search(text_of[k]) \
+                        and not BUILD.match(text_of[k]):
+                    info["iplaces"][k] = icons[:24]
+                    info["marked"].append(k)
+    for k, at in sites.items():                # else with everything else
+        if k in text_of and not STANDING.search(text_of[k]) \
+                and k not in info["iplaces"] and k not in info["dplaces"]:
+            place(k, at)
+    # The ones picked by hand.
+    nth = {}
+    for k, q in quest_of.items():
+        nth.setdefault(q, []).append(k)
+    for name, text, *also in FIXES:
+        q, _, n = name.partition("#")
+        k = nth[q][int(n) - 1] if n and len(nth.get(q, ())) >= int(n) else None if n else name
+        if k not in text_of or not all(
+                t in info["rects"] or t in info["units"] for t in re.findall(r"\bgg_(?:rct|unit)_\w+", " ".join([text] + also))):
+            continue
+        refs = [[0, 0, t] for t in text.split() if ":" in t]
+        refs += pl.refs(" ".join(t for t in text.split() if ":" not in t))
+        if refs:
+            info["iplaces" if k in quest_of else "dplaces"][k] = refs
+            info["marked"].append(k)
+    # The places pinged with the quest's news.
+    for fn, tree in funcs.items():
+        pings = [[round(op[1]), round(op[2]), op[3]] for op in flat(tree) if op[0] == "ping"]
+        if pings:
+            info["fnplaces"][fn] = uniq(pings)
+    # Functions only one other runs: what that one did for the quests holds too.
+    for fn in funcs:
+        cs = pl.callers.get(fn, ())
+        if len(cs) == 1 and not pl.events.get(pl.trig_of.get(fn)) and cs[0][0] in funcs:
+            trig = pl.trig_of.get(fn)
+            path = next((p for p, _ in find_paths(
+                funcs[cs[0][0]], lambda n: n == ["exec", trig] or n == ["call", fn])), None)
+            if path is not None:
+                info["callers"][fn] = [cs[0][0], path]
+
+
+def link_versions(maps):
+    """Most missions are in the game twice (the old look and the new one), by the same script
+    names. Only the new one puts the objectives' markers on the minimap: the other takes its
+    places from there, by the names of the areas and units."""
+    by_name = {}
+    for k, info in maps.items():
+        by_name.setdefault(info["name"], []).append(info)
+    for pair in by_name.values():
+        for a in pair:
+            for b in pair:
+                if a is b:
+                    continue
+                names = {(round(x), round(y)): r for r, (x, y) in b["rects"].items()}
+                for what in ("iplaces", "dplaces"):
+                    for k, places in b[what].items():
+                        if k in a["marked"] or (k in a[what] and k not in b["marked"]):
+                            continue
+                        got = []
+                        for x, y, ref in places:
+                            if ref.startswith("gg_unit_"):
+                                u = a["units"].get(ref)
+                                if u:
+                                    got.append([round(u[1]), round(u[2]), ref])
+                            elif ref:
+                                got.append([x, y, ref])
+                            elif names.get((x, y)) in a["rects"]:
+                                got.append([round(v) for v in a["rects"][names[x, y]]] + [""])
+                        if got:
+                            a[what][k] = got
+    for info in maps.values():
+        info.pop("marked", None)
+    return maps
 
 
 def _point(expr, info, points):
@@ -598,7 +715,7 @@ def build_catalog(game):
             maps[f"{archive}:{offset}"] = info
         except Exception:
             continue
-    return maps
+    return link_versions(maps)
 
 
 DEST_CACHE = "dest-names.json"
@@ -818,6 +935,10 @@ class Campaign:
         self.quests = {}              # key -> Quest
         self.pending = []             # quest messages seen before the map was known
         self._touched, self._pings = [], []
+        self._shown = set()           # the script's messages shown so far
+        self._speakers = None         # (map, its functions that show quest messages)
+        self._env = None              # the script's variables, while the map's start is followed
+        self.stored = {}              # the campaign's own saved progress (bonus campaign)
         self.alliance = {}            # (a, b) -> [passive, vision, allied]: how a treats b
         self.mask_off = False         # the map turned off the black mask
         self._dialogue_run = set()
@@ -956,7 +1077,8 @@ class Campaign:
                 # (allies turning on you, a new ally) hold now.
                 self._dialogue_run.add(fn)
                 with self.lock:
-                    self._run(fn, set(), only=("ally", "fog"))
+                    self._env = None
+                    self._run(fn, only=("ally", "fog"))
         return tuple(d) if d else None
 
     def is_quest_message(self, text):
@@ -970,7 +1092,7 @@ class Campaign:
         for k, info in (self.catalog or {}).items():
             if k == self.map_key or info.get("name") != name:
                 continue
-            if any(m == n for m, _ in info["messages"]):
+            if any(m[0] == n for m in info["messages"]):
                 log(f"CAMPAIGN map {name}: the game's texts are those of version {k}")
                 self.map_key, self.map = k, info
                 for key, q in self.quests.items():
@@ -979,6 +1101,23 @@ class Campaign:
                         q.title, q.desc = qi["title"], qi["desc"] or q.desc
                 return True
         return False
+
+    def _find_message(self, n, loose=False):
+        """The script's message of this text: (function, where in it), or None. When several
+        show it, the one whose conditions fit the quests as they are, not shown yet first."""
+        hits = [(f, p) for m, f, p in self.map["messages"]
+                if m == n or (loose and len(n) > 20 and (m.startswith(n) or n.startswith(m)))]
+        if len(hits) < 2:
+            return hits[0] if hits else None
+
+        def misfit(h):
+            tree, p, bad = self.map["funcs"].get(h[0], []), h[1], 0
+            for i in range(0, len(p) - 1, 2):
+                v = weigh(tree[p[i]][1], self._state, None)
+                bad += v is not None and bool(v) != (p[i + 1] == 2)
+                tree = tree[p[i]][p[i + 1]]
+            return bad, (h[0], tuple(p)) in self._shown
+        return min(hits, key=misfit)
 
     def recover(self, texts):
         """Quest messages still held by the game's message lines (faded, oldest first), read
@@ -991,11 +1130,11 @@ class Campaign:
                 n = norm(text)
                 if not n.startswith(HEADERS):
                     continue
-                fn = next((f for m, f in self.map["messages"] if m == n), None)
-                if fn is None and self._other_version(n):
-                    fn = next((f for m, f in self.map["messages"] if m == n), None)
-                if fn is not None:
-                    self._apply(fn)
+                hit = self._find_message(n)
+                if hit is None and self._other_version(n):
+                    hit = self._find_message(n)
+                if hit is not None:
+                    self._apply(*hit, text=text)
                     n_ok += 1
             return n_ok
 
@@ -1024,7 +1163,7 @@ class Campaign:
             if self.map is None and self.catalog:
                 # Too few preplaced things to tell the map: the message tells it, when only
                 # one map (in its two versions) shows this text.
-                keys = [k for k, info in self.catalog.items() if any(m == n for m, _ in info["messages"])]
+                keys = [k for k, info in self.catalog.items() if any(m[0] == n for m in info["messages"])]
                 if keys and len({self.catalog[k]["name"] for k in keys}) == 1:
                     self.map_key, self.map = keys[0], self.catalog[keys[0]]
                     log(f"CAMPAIGN map {self.map['name'] or keys[0]}: told by a quest message")
@@ -1037,15 +1176,13 @@ class Campaign:
                 self.pending.append(text)
                 self._generic(text)
                 return
-            fn = next((f for m, f in self.map["messages"] if m == n), None)
-            if fn is None and len(n) > 20:
-                fn = next((f for m, f in self.map["messages"] if m.startswith(n) or n.startswith(m)), None)
-            if fn is None and self._other_version(n):
-                fn = next((f for m, f in self.map["messages"] if m == n), None)
-            if fn is None:
+            hit = self._find_message(n) or self._find_message(n, loose=True)
+            if hit is None and self._other_version(n):
+                hit = self._find_message(n)
+            if hit is None:
                 self._generic(text)
                 return
-            self._apply(fn)
+            self._apply(*hit, text=text)
 
     def _quest(self, key):
         q = self.quests.get(key)
@@ -1059,8 +1196,16 @@ class Campaign:
     def _start_map(self):
         """The map's teams (InitCustomTeams, from its setup) and its map-start triggers."""
         self.alliance = {}
-        self._apply("InitCustomTeams")
-        self._apply("RunInitializationTriggers")
+        self._shown = set()
+        self._touched, self._pings = [], []
+        # The script's variables as the map's start leaves them: which triggers it runs and
+        # what they do hangs on them (a chapter of the bonus campaign opens with the quests
+        # of the chapters before, as far as you did them: self.stored).
+        self._env = {"stored:" + k: v for k, v in (self.stored or {}).items()}
+        for fn in ("InitGlobals", "InitCustomTeams", "RunInitializationTriggers"):
+            self._run(fn)
+        self._env = None
+        self._places_told()
 
     def relation(self, p, me):
         """How player p stands to you: "ally", "neutral" (won't attack, not allied) or
@@ -1074,89 +1219,226 @@ class Campaign:
         st = self.alliance.get((p, me))
         return bool(st and st[1])
 
-    def _apply(self, fn):
-        """Runs a trigger's quest changes (and the triggers it runs); the places it pinged go
-        to the quests it changed."""
+    def _apply(self, fn, path=None, text=""):
+        """A message the script shows at this place of this function: the function's quest
+        changes (and those of the triggers it runs) on the way there, and after it up to its
+        next message. The places it pinged go to the quests it changed."""
         self._touched, self._pings = [], []
-        self._run(fn, set())
+        self._env = None
+        if path is not None:
+            self._shown.add((fn, tuple(path)))
+        way, top, seen = path, fn, {fn}
+        steps = []
+        while len(steps) < 6:              # what ran it, when only one function does
+            c = self.map.get("callers", {}).get(top)
+            if not c or c[0] in seen:
+                break
+            seen.add(c[0])
+            steps.insert(0, c)
+            top = c[0]
+        for f, p in steps:
+            self._run(f, way=p)
+        self._run(fn, way=way)
+        self._told(text)
+        self._places_told()
+
+    def _places_told(self):
         if self._pings:
             x, y = self._pings[-1][:2]
+            places = uniq([[round(p[0]), round(p[1]), p[2]] for p in self._pings])
             for q in self._touched:
-                q.x, q.y = x, y
-        # The places of this step: what it pings, the units and areas its triggers name.
-        places = [[p[0], p[1], p[2] if len(p) > 2 else ""] for p in self._pings] \
-            + list(self.map.get("fnplaces", {}).get(fn, []))
-        if places:
-            for q in set(self._touched):
-                q.places = places
+                q.x, q.y, q.places = x, y, places
+        else:
+            for q in self._touched:            # the places shown for an earlier step
+                q.x = q.y = None
+                q.places = []
 
-    def _run(self, fn, seen, depth=0, only=None):
-        if fn in seen or depth > 6:
+    def _told(self, text):
+        """What the message itself says: the quest by its title, and its lines, what is done:
+        "- Find the Vault (Completed)", "- Close the Gates (2 of 4 Closed)"."""
+        lines = [norm(l) for l in plain(text).split("\n") if l.strip()]
+        if not lines:
+            return
+        head = lines[0]
+        touched = list(dict.fromkeys(self._touched))
+        named = [q for q in touched + list(self.quests.values()) if len(lines) > 1 and norm(q.title) == lines[1]]
+        if not named and not touched and len(lines) > 1:     # "Kill Orc Heroes": Orc Heroes
+            named = [self._quest(k) for k, q in (self.map or {"quests": {}})["quests"].items()
+                     if len(q["title"]) > 5 and norm(q["title"]) in lines[1]][:1]
+            for q in named:
+                for op in (op for t in self.map["funcs"].values() for op in flat(t)
+                           if op[0] == "item" and op[1] == q.key):
+                    q.items.setdefault(op[2], [op[3], False])
+        if named and "secret" not in head:
+            q = next((q for q in named if not (q.done or q.failed)), named[0])
+            if q not in touched:
+                q.known = True
+                q.news = time.time()
+                if "completed" in head:
+                    q.done = True
+                touched.append(q)
+            if "failed" in head:               # some maps mark a failed quest "completed"
+                q.failed, q.done = True, False
+
+        def bare(t):
+            return re.sub(r"\d+", "#", re.sub(r"\s*\([^()]*\)$", "", t))
+        grey = ((self.map or {}).get("grey") or {}).get(norm(text), ())
+        told = {re.sub(r"\s*\(completed\)$", "", l.lstrip("- ")) for l in lines[1:]}
+        for l in lines[1:]:
+            if not l.startswith("-"):
+                continue
+            l = l.lstrip("- ")
+            done = l.endswith("(completed)")
+            l = re.sub(r"\s*\(completed\)$", "", l)
+            done = done or l in grey
+            items = [it for q in touched for it in q.items.values()]
+            same = [it for it in items if norm(it[0]) == l]
+            for it in same:
+                it[1] = done
+            if same:
+                # The same objective for another difficulty ("Rescue 24 Acolytes"): not this one.
+                for q in touched:
+                    for k, it in list(q.items.items()):
+                        if same[0] in q.items.values() and it not in same and norm(it[0]) not in told \
+                                and bare(norm(it[0])) == bare(l):
+                            del q.items[k]
+            if not same:
+                near = [it for it in items if bare(norm(it[0])) == bare(l)]
+                if len(near) == 1:             # the count moved on: as the message has it
+                    whole = next((x for x in plain(text).split("\n") if norm(x).lstrip("- ").startswith(l)), "")
+                    near[0][0] = re.sub(r"\s*\(completed\)$", "", whole.strip().lstrip("- ").strip(), flags=re.I)
+                    near[0][1] = done
+
+    def _state(self, what, var):
+        """A quest's or objective's state, for the script's conditions."""
+        if what == "idone":
+            return any(var in q.items and q.items[var][1] for q in self.quests.values())
+        q = self.quests.get(var)
+        return bool(q and {"done": q.done, "disc": q.known, "fail": q.failed}[what])
+
+    def _tell(self, what, var, value):
+        """A condition of the script that must have held tells a quest's state."""
+        if what == "idone":
+            for q in self.quests.values():
+                if var in q.items:
+                    q.items[var][1] = value
+            return
+        q = self._quest(var)
+        if q is not None:
+            if what == "done":
+                q.done = value
+            elif what == "disc":
+                q.known = value
+            else:
+                q.failed = value
+
+    def _run(self, fn, seen=None, depth=0, only=None, way=None):
+        """Follows a function's steps. way: the place in it that was reached for sure (its
+        branches were taken, and it stops there for a caller, at the next message after it
+        for the function that showed one)."""
+        seen = set() if seen is None else seen
+        if fn in seen or depth > 12:
             return
         seen.add(fn)
-        touched = self._touched
-        for op in self.map["funcs"].get(fn, []):
+        self._block(self.map["funcs"].get(fn, []), seen, depth, only, way)
+
+    def _block(self, tree, seen, depth, only, way):
+        """True when the function returned (or the steps after belong to what comes later)."""
+        waited = False
+        at = way[0] if way else -1
+        for i, op in enumerate(tree):
             kind = op[0]
-            if kind == "exec":
-                f = self.map["triggers"].get(op[1])
-                if f:
-                    self._run(f, seen, depth + 1, only)
-            elif kind == "call":
-                self._run(op[1], seen, depth + 1, only)
-            elif only is not None and kind not in only:
-                continue
-            elif kind == "item":
-                q = self._quest(op[1])
-                if q is not None:
-                    q.items.setdefault(op[2], [op[3], False])
-            elif kind in ("idone", "iundone", "itext"):
-                for q in self.quests.values():
-                    if op[1] in q.items:
-                        if kind == "itext":
-                            q.items[op[1]][0] = op[2]
-                        else:
-                            q.items[op[1]][1] = kind == "idone"
-                        touched.append(q)
-                        break
-            elif kind == "ping":
-                self._pings.append((op[1], op[2], op[3] if len(op) > 3 else ""))
-            elif kind == "ally":
-                st = self.alliance.setdefault((op[1], op[2]), [False, False, False])
-                for i, v in enumerate(op[3:6]):
-                    if v is not None:
-                        st[i] = v
-            elif kind == "fog":
-                if op[1] == "mask":
-                    self.mask_off = not op[2]
-            elif kind == "msg":
-                head = norm(op[2])
-                if "quest failed" in head:      # some maps mark a failed quest "completed"
-                    for q in touched:
-                        q.failed, q.done = True, False
-            else:
-                q = self._quest(op[1])
-                if q is None:
+            if kind == "if":
+                if i == at and len(way) > 1:
+                    suppose(op[1], way[1] == 2, self._tell)
+                    if self._block(op[way[1]], seen, depth, only, way[2:]):
+                        return True
                     continue
-                q.news = time.time()
-                touched.append(q)
-                if kind == "disc":
-                    q.known = True
-                elif kind == "undisc":
-                    q.known = False
-                elif kind == "done":
-                    q.done, q.known = True, True
-                elif kind == "undone":
-                    q.done = False
-                elif kind == "fail":
-                    q.failed, q.known = True, True
-                elif kind == "unfail":
-                    q.failed = False
-                elif kind == "qtext":
-                    q.desc = op[2]
-                elif kind == "hide":
-                    q.hidden = True
-                elif kind == "show":
-                    q.hidden = False
+                if i < at and any(x[0] == "ret" for x in op[2]):
+                    suppose(op[1], False, self._tell)
+                    continue
+                v = weigh(op[1], self._state, self._env)
+                if v is None:
+                    if op[3] and op[2] and only is None:
+                        continue               # one or the other: not known which
+                    v = bool(op[2])
+                if self._block(op[2] if v else op[3], seen, depth, only, None):
+                    return True
+            elif kind == "ret":
+                return True
+            elif kind == "wait":
+                waited = i > at
+            elif i > at >= 0 and only is None and (kind == "msg" or waited and kind in ("exec", "call")):
+                return True                    # told when the game comes to it
+            elif kind in ("exec", "call"):
+                if i == at:                    # the caller's step that runs the function
+                    return True
+                f = self.map["triggers"].get(op[1]) if kind == "exec" else op[1]
+                # One that shows a message of its own is followed when the game shows that.
+                if f and (only is not None or not self._speaks(f)):
+                    self._run(f, seen, depth + 1, only)
+            elif kind == "set":
+                if self._env is not None:
+                    self._env[op[1]] = weigh(op[2], self._state, self._env)
+            elif only is None or kind in only:
+                self._step(op)
+        return False
+
+    def _speaks(self, fn):
+        """A function that shows a quest message itself."""
+        if self._speakers is None or self._speakers[0] is not self.map:
+            self._speakers = self.map, {m[1] for m in self.map["messages"]}
+        return fn in self._speakers[1]
+
+    def _step(self, op):
+        kind, touched = op[0], self._touched
+        if kind == "item":
+            q = self._quest(op[1])
+            if q is not None:
+                q.items.setdefault(op[2], [op[3], False])
+        elif kind in ("idone", "iundone", "itext"):
+            for q in self.quests.values():
+                if op[1] in q.items:
+                    if kind == "itext":
+                        q.items[op[1]][0] = op[2]
+                    else:
+                        q.items[op[1]][1] = kind == "idone"
+                    touched.append(q)
+                    break
+        elif kind == "ping":
+            self._pings.append((op[1], op[2], op[3] if len(op) > 3 else ""))
+        elif kind == "ally":
+            st = self.alliance.setdefault((op[1], op[2]), [False, False, False])
+            for i, v in enumerate(op[3:6]):
+                if v is not None:
+                    st[i] = v
+        elif kind == "fog":
+            if op[1] == "mask":
+                self.mask_off = not op[2]
+        elif kind != "msg":
+            q = self._quest(op[1])
+            if q is None:
+                return
+            q.news = time.time()
+            touched.append(q)
+            if kind == "disc":
+                q.known = True
+            elif kind == "undisc":
+                q.known = False
+            elif kind == "done":
+                q.done, q.known = True, True
+            elif kind == "undone":
+                q.done = False
+            elif kind == "fail":
+                q.failed, q.known = True, True
+            elif kind == "unfail":
+                q.failed = False
+            elif kind == "qtext":
+                q.desc = op[2]
+            elif kind == "hide":
+                q.hidden = True
+            elif kind == "show":
+                q.hidden = False
 
     def _generic(self, text):
         """A quest message on a map not in the catalog: title and objectives from its lines."""
@@ -1188,33 +1470,25 @@ class Campaign:
                 q.items.setdefault(key, [t, False])[1] = done or q.items[key][1]
 
     # ---------------------------------------------------------------- for the scanner
-    def place_lists(self, q):
-        """Where a quest is, best first, as the map's script tells: where its first open
-        objective is completed (an area to enter, units to reach or kill), where the quest
-        itself is completed, the places of the step the game showed last (its pings), every
-        place its triggers name. Each a list of [x, y, ref]: ref is a preplaced unit
-        (gg_unit_...), "type:xxxx" (every unit of a kind), "player:n" (that player's
-        buildings) or "" (a fixed place)."""
-        m = self.map or {}
-        out = []
+    def goals(self, q):
+        """What there is to do for a quest: [(objective key, its text)] of its open objectives,
+        not the standing conditions ("must survive"); [(None, title)] for a quest without
+        objectives of its own, or with all of them done but not the quest."""
+        if q.done or q.failed:
+            return []
         open_ = [(k, t) for k, (t, d) in q.items.items() if not d]
-        goal = next(((k, t) for k, t in open_ if not STANDING.search(t)), None)
-        if goal:
-            # The objective to work on: its own places only (none for "Construct a Barracks":
-            # nothing of an enemy's to point at), not the pings of earlier steps.
-            got = m.get("iplaces", {}).get(goal[0])
-            return [got] if got else [], goal[1]
-        if open_:
-            return [], ""                 # only standing conditions left ("must survive")
-        got = m.get("dplaces", {}).get(q.key)
-        if got:
-            out.append(got)
-        if q.places:
-            out.append(q.places)
-        got = m.get("qplaces", {}).get(q.key)
-        if got:
-            out.append(got)
-        return out, q.title
+        todo = [(k, t) for k, t in open_ if not STANDING.search(t)]
+        return todo if todo or open_ else [(None, q.title)]
+
+    def place_lists(self, q, key):
+        """Where one of its goals is, best first, as the map's script tells: where it is
+        completed (see questscript), then the places the game showed with its last news. Each
+        a list of [x, y, ref] (the refs: questscript's head)."""
+        m = self.map or {}
+        own = m.get("iplaces", {}).get(key) if key else m.get("dplaces", {}).get(q.key)
+        if BUILD.match(q.items[key][0] if key in q.items else ""):
+            return [own] if own else []        # not what the game showed of something else
+        return [p for p in (own, q.places) if p]
 
     def color_players(self, text):
         """Players the objective names by colour ("the green Undead base")."""
@@ -1240,8 +1514,9 @@ class Campaign:
     def state(q):
         return "failed" if q.failed else "completed" if q.done else ""
 
-    def line(self, q):
-        """Short: "Main quest, Dying Wish: Deliver Mogrin's Report to Thrall"."""
+    def line(self, q, goal=None):
+        """Short: "Main quest, Dying Wish: Deliver Mogrin's Report to Thrall" (goal: the
+        objective to say, else the first open one)."""
         kind = "Main quest" if q.required else "Optional quest"
         st = self.state(q)
         items = list(q.items.values())
@@ -1250,7 +1525,7 @@ class Campaign:
         if st:
             return f"{text}, {st}"
         if open_:
-            text += ": " + open_[0]
+            text += ": " + (goal if goal in open_ else open_[0])
             if len(items) > 1:
                 text += f", {len(items) - len(open_)} of {len(items)} done"
         return text

@@ -54,6 +54,7 @@ import gamemem
 import keys
 from cardmenu import CardMenu
 import campaign
+from questscript import BUILD, KILL
 import gamewin
 import mouse
 import paths
@@ -97,12 +98,26 @@ def compass(dx, dy):
     return names[int((a + 22.5) // 45) % 8]
 
 
+BEEN_THERE = 500            # your units this near a place of an objective have been there
 OBJECTIVE_GUARD = 900       # enemies this near a place an objective names are part of it
 
 
 def _helper(t):
     """A unit the map's script uses unseen (its name in capitals, "CONVERSIONMAN"): not news."""
     return len(t.name) > 3 and t.name.isupper() and " " not in t.name
+
+
+def tree_cell(x, y):
+    """The square a tree is told in."""
+    return int(x // TREE_CELL), int(y // TREE_CELL)
+
+
+def same_thing(a, b):
+    """Is a (of the list as it is now) the thing b was?"""
+    if a.kind == W.KIND_TREE or b.kind == W.KIND_TREE:     # the same square, though a tree was cut
+        return a.kind == b.kind and tree_cell(a.x, a.y) == tree_cell(b.x, b.y)
+    return a.addr == b.addr and bool(
+        b.addr or (a.name == b.name and abs(a.x - b.x) < 1 and abs(a.y - b.y) < 1))
 
 
 class Match(CardMenu):
@@ -164,6 +179,7 @@ class Match(CardMenu):
         self.campaign = campaign.Campaign(pid)   # the campaign map's quests (Objectives)
         self._identify_at = 0.0
         self._identified = None      # the campaign map already announced
+        self.been = {}               # objective -> its places your units have been to
         self.enemy_kinds = set()
         self.foes_seen = {}        # enemies and creeps in sight lately: addr -> (thing, when)
         self.queues = {}
@@ -479,6 +495,7 @@ class Match(CardMenu):
         self._remember_enemy_buildings(things)
         self._track_gathering(things)
         self._campaign_check(things)
+        self.objectives_seen(things)
         mine = {t.addr: t for t in things if t.owner == self.me}
         say = []
         if self.known and len(self.known) >= 3:
@@ -590,6 +607,7 @@ class Match(CardMenu):
 
     def _reset_match_memory(self):
         self.campaign.reset()
+        self.been = {}
         self._identified = None
         # The cards read before stay (checked against the card's hotkey letters when used).
         self.tip_fonts = set()        # the tooltip's text objects are new in a new match
@@ -711,7 +729,7 @@ class Match(CardMenu):
                             near = (x, y)
                             break
             if near and w.tid != b"uaco":
-                self.gathering[w.addr] = ("tree", (int(near[0] // TREE_CELL), int(near[1] // TREE_CELL)),
+                self.gathering[w.addr] = ("tree", tree_cell(*near[:2]),
                                           near[0], near[1])
                 continue
             g = self.gathering.get(w.addr)
@@ -1321,7 +1339,7 @@ class Match(CardMenu):
         cells = {}
         mx, my = self.main
         for x, y in self.world.known_trees(self.explored_at):
-            k = (int(x // TREE_CELL), int(y // TREE_CELL))
+            k = tree_cell(x, y)
             c = cells.setdefault(k, [0, None, 0.0])
             c[0] += 1
             d = math.hypot(x - mx, y - my)
@@ -1342,22 +1360,16 @@ class Match(CardMenu):
         me = self.me
         if name == "Resources":
             out = []
-            for lab, m in self.base_states(things):
+            # Both lists strictly from the nearest to your main to the farthest.
+            for lab, m in sorted(self.base_states(things), key=lambda b: b[1].dist(*self.main)):
                 k = self.gatherers("mine", m.addr)
                 text = f"{m.name}, {lab}"
                 if k:
                     text = f"Gathering, {text}, {k} {'worker' if k == 1 else 'workers'}"
                 out.append((text, m, "Gold mines"))
-            groups = self.tree_groups()
-
-            def by_base(g):
-                # Base by base, as the gold mines (B1 first), and nearest that base first:
-                # the list never jumps between two bases and back.
-                b = self.base_of(g[0].x, g[0].y)
-                return (b[0], b[1]) if b else (0, g[0].dist(*self.main))
-            groups.sort(key=by_base)
+            groups = sorted(self.tree_groups(), key=lambda g: g[0].dist(*self.main))
             for t, n in groups:
-                k = self.gatherers("tree", (int(t.x // TREE_CELL), int(t.y // TREE_CELL)))
+                k = self.gatherers("tree", tree_cell(t.x, t.y))
                 text = f"{n} {'tree' if n == 1 else 'trees'}, {self.where(t.x, t.y)}"
                 if k:
                     text = f"Gathering, {text}, {k} {'worker' if k == 1 else 'workers'}"
@@ -1430,14 +1442,15 @@ class Match(CardMenu):
             return t.owner != self.me and t.in_play and t.kind not in (W.KIND_ITEM, W.KIND_OBJECTIVE) \
                 and (self.is_enemy(t.owner) or t.owner == W.NEUTRAL_HOSTILE)
         for q in self.campaign.objectives():
-            addrs = []
-            places = self.objective_targets(q, things, addrs)
+            addrs, places = [], []
+            for key, goal in self.campaign.goals(q):
+                places += self.objective_targets(q, key, goal, things, addrs)
             for a in addrs:
                 t = by_addr.get(a)
                 if t is not None and a not in found and hostile(t):
                     found[a] = (t, q.title)
             # A place to reach ("Find Grommash" at a gate): the enemies that guard it.
-            spots = [(x, y) for x, y, what in places if not what]
+            spots = [(x, y) for x, y, what, build in places if not what and not build]
             for t in things:
                 if t.addr not in found and hostile(t) and \
                         any(math.hypot(t.x - x, t.y - y) < OBJECTIVE_GUARD for x, y in spots):
@@ -1486,9 +1499,13 @@ class Match(CardMenu):
             groups["Buildings"] = lambda e: e[1].kind == W.KIND_BUILDING
             if name == "Enemies":
                 groups["Objective"] = lambda e: bool(e[0]) and ", objective" in e[0]
+        elif name == "Objectives":
+            groups["Places"] = lambda e: e[2] == "Places"
+            entries = [e for e in entries if e[2] != "Places"] + [e for e in entries if e[2] == "Places"]
+            self.cat_total -= sum(1 for e in entries if e[2] == "Places")
         kinds = []
         for e in entries:
-            if e[2] not in kinds:
+            if e[2] not in kinds and e[2] != "Places":
                 kinds.append(e[2])
         # Each kind after the groups: units first, then buildings (nearest first in each).
         built = {e[2] for e in entries if e[1].kind in (W.KIND_BUILDING, W.KIND_OBSTACLE)}
@@ -1514,7 +1531,7 @@ class Match(CardMenu):
         if kind in groups:
             self.items = [e for e in entries if groups[kind](e)]
         else:
-            self.items = [e for e in entries if kind == "All" or e[2] == kind]
+            self.items = [e for e in entries if (kind == "All" and e[2] != "Places") or e[2] == kind]
         return subs
 
     def categories(self):
@@ -1524,96 +1541,161 @@ class Match(CardMenu):
             b == self.me and a < 24 and a != self.me and st[0] for (a, b), st in self.campaign.alliance.items())
         return CAMPAIGN_CATEGORIES_ALLIES if friends else CAMPAIGN_CATEGORIES
 
-    def objective_targets(self, q, things=None, addrs=None):
-        """Where an open quest is now, through fog (the one other exception to the fog rule,
-        with the bases): [(x, y, name)] nearest you first. From the map's script: the units
-        its triggers name where they stand now (gone when killed), every unit of a kind it
-        counts, the buildings of a player it must beat, its fixed places; else the units the
-        objective names ("Return to Drek'Thar")."""
-        if q.done or q.failed:
-            return []
+    def objective_targets(self, q, key, goal, things=None, addrs=None):
+        """Where an objective (goal, its text; key, its name in the map's script) is now,
+        through fog (the one other exception to the fog rule, with the bases):
+        [(x, y, name, build)], places you have not been to yet first, then nearest you. From
+        the map's script: the units its triggers name where they stand now (gone when killed),
+        every unit of a kind it counts, the ones in an area or of a player it must beat, an
+        item where it lies, its fixed places; else the units the objective names ("Return to
+        Drek'Thar"). build: (type id, how many) of a thing to make, at your base."""
         if things is None:
             things = self.world.snapshot()
         alive = [t for t in things if t.kind != W.KIND_OBJECTIVE and t.in_play]
+        units = [t for t in alive if t.kind != W.KIND_ITEM]
         out, seen = [], set()
 
-        def add(x, y, name, key):
-            if key not in seen:
-                seen.add(key)
-                out.append((x, y, name))
-                if addrs is not None and isinstance(key, int):
-                    addrs.append(key)         # a unit or building, by address
-        lists, goal = self.campaign.place_lists(q)
-        for places in lists:
+        def add(x, y, name, k, build=None):
+            if k not in seen:
+                seen.add(k)
+                out.append((x, y, name, build))
+                if addrs is not None and isinstance(k, int):
+                    addrs.append(k)           # a unit or building, by address
+
+        def unit(t):
+            add(t.x, t.y, self.hero_names.get(t.addr) or t.name, t.addr)
+        for places in self.campaign.place_lists(q, key):
             for x, y, ref in places:
+                kind, _, rest = ref.partition(":")
                 if not ref:
                     add(x, y, "", (round(x) // 64, round(y) // 64))
-                elif ref.startswith("type:"):
-                    tid = ref[5:].encode("latin1")
+                elif kind == "type":
+                    tid, _, n = rest.partition(":")
+                    for t in units:
+                        if t.tid == tid.encode("latin1") and (t.owner == int(n) if n else t.owner != self.me):
+                            unit(t)
+                elif kind == "player":
+                    theirs = [t for t in units if t.owner == int(rest) != self.me]
+                    for t in [t for t in theirs if t.kind == W.KIND_BUILDING] or theirs:
+                        unit(t)
+                elif kind == "area":
+                    x0, y0, x1, y1, n = rest.split(":")
+                    for t in units:
+                        if int(x0) <= t.x <= int(x1) and int(y0) <= t.y <= int(y1) and (
+                                t.owner == int(n) if n != "*" else t.owner != self.me
+                                and (self.is_enemy(t.owner) or t.owner == W.NEUTRAL_HOSTILE)):
+                            unit(t)
+                elif kind == "item":
                     for t in alive:
-                        if t.tid == tid and t.owner != self.me:
-                            add(t.x, t.y, (self.hero_names.get(t.addr) or t.name), t.addr)
-                elif ref.startswith("player:"):
-                    n = int(ref[7:])
-                    if n != self.me:
-                        for t in alive:
-                            if t.owner == n and t.kind == W.KIND_BUILDING:
-                                add(t.x, t.y, (self.hero_names.get(t.addr) or t.name), t.addr)
+                        if t.kind == W.KIND_ITEM and t.tid == rest.encode("latin1"):
+                            unit(t)
+                elif kind == "own":
+                    tid, _, n = rest.partition(":")
+                    add(self.main[0], self.main[1], "", "own", (tid, int(n or 1)))
                 else:
                     u = self.campaign.unit_kind(ref)
                     if not u:
                         continue
                     tid = u[0].encode("latin1")
-                    near = [t for t in alive if t.tid == tid and t.dist(u[1], u[2]) < 3000]
+                    near = [t for t in units if t.tid == tid and t.dist(u[1], u[2]) < 3000]
                     if near:
-                        t = min(near, key=lambda t: t.dist(u[1], u[2]))
-                        add(t.x, t.y, (self.hero_names.get(t.addr) or t.name), t.addr)
+                        unit(min(near, key=lambda t: t.dist(u[1], u[2])))
+            if not out:
+                # Nobody to be seen in the areas it names: the areas themselves; units not made
+                # yet: where the script makes them.
+                for x, y, ref in places:
+                    if ref.startswith("area:") or ref.startswith("type:") and (x or y):
+                        add(x, y, "", (round(x) // 64, round(y) // 64))
             if out:
                 break                     # the best list that still has places
-        if not out and goal and not lists:
-            # The script names no place: the objective's own words. A base by its colour
-            # ("Destroy the green Undead base"), else a unit it names ("Return to Drek'Thar").
-            if re.search(r"\b(destroy|defeat|raze|eliminate)\b", goal, re.I):
-                for n in self.campaign.color_players(goal):
-                    if n != self.me:
-                        for t in alive:
-                            if t.owner == n and t.kind == W.KIND_BUILDING:
-                                add(t.x, t.y, t.name, t.addr)
-            if not out:
-                words = goal.lower()
-                for t in alive:
-                    n = (self.hero_names.get(t.addr) or t.name)
-                    if t.owner != self.me and len(n) >= 4 and \
-                            re.search(r"\b" + re.escape(n.lower()) + r"(?:e?s)?\b", words):
-                        add(t.x, t.y, n, t.addr)
-        out.sort(key=lambda p: math.hypot(p[0] - self.main[0], p[1] - self.main[1]))
+        if not out:
+            self._targets_named(goal, units, unit, add)
+        been = self.been.get(q.key + "|" + (key or ""), ())
+        out.sort(key=lambda p: (not p[2] and (round(p[0]) // 64, round(p[1]) // 64) in been,
+                                math.hypot(p[0] - self.main[0], p[1] - self.main[1])))
         return out
 
+    def _targets_named(self, goal, units, unit, add):
+        """The script names no place that is still there: the objective's own words. A thing to
+        build: your base. A base by its colour ("Destroy the green Undead base"), else a unit
+        it names ("Return to Drek'Thar")."""
+        if BUILD.match(goal):
+            mines = self.mines if re.search(r"\bgold mine\b", goal, re.I) else ()
+            for m in mines:
+                add(m.x, m.y, m.name, m.addr)
+            if not mines:
+                add(self.main[0], self.main[1], "", "own", ("", 1))
+            return
+        if KILL.search(goal):
+            theirs = [p for p in self.campaign.color_players(goal) if p != self.me]
+            base = [t for t in units if t.owner in theirs and t.kind == W.KIND_BUILDING]
+            for t in base:
+                unit(t)
+            if base:
+                return
+        words = goal.lower()
+        for t in units:
+            n = (self.hero_names.get(t.addr) or t.name)
+            if t.owner != self.me and len(n) >= 4 and \
+                    re.search(r"\b" + re.escape(n.lower()) + r"(?:e?s)?\b", words):
+                unit(t)
+
+    def objective_goals(self, things=None):
+        """Every open objective with its places: [(quest, key, text, targets)]."""
+        if things is None:
+            things = self.world.snapshot()
+        return [(q, key, text, self.objective_targets(q, key, text, things))
+                for q in self.campaign.objectives() for key, text in self.campaign.goals(q)]
+
+    def objectives_seen(self, things):
+        """Notes the places of open objectives your units have been to: the ones left to
+        search come first in the scanner."""
+        mine = [t for t in things if t.owner == self.me and t.kind != W.KIND_BUILDING and t.in_play]
+        with self.campaign.lock:
+            open_ = [(q, key) for q in self.campaign.quests.values() if q.known
+                     for key, _ in self.campaign.goals(q)]
+        for q, key in open_:
+            lists = self.campaign.place_lists(q, key)
+            spots = [(x, y) for x, y, ref in (lists[0] if lists else ()) if not ref or ref.startswith("area:")]
+            if len(spots) < 2:
+                continue
+            for x, y in spots:
+                if any(t.dist(x, y) < BEEN_THERE for t in mine):
+                    self.been.setdefault(q.key + "|" + (key or ""), set()).add((round(x) // 64, round(y) // 64))
+
+    def _target_words(self, target):
+        x, y, what, build = target
+        return "at your base" if build else f"{what + ' ' if what else ''}{self.where(x, y)}"
+
     def _objectives(self):
-        """The quests the game has told, as scanner entries, each at its nearest place (through
-        fog); finished ones and ones with no place known at your main, after them."""
-        out = []
+        """The open objectives of the quests the game has told, as scanner entries, each at its
+        next place (through fog); then those with no place known and the finished quests. The
+        Places list has every place of the objectives with several."""
+        out, places = [], []
         things = self.world.snapshot()
+
+        def thing(q, x, y, placed):
+            return W.Thing(0, b"ques", q.title, W.NEUTRAL_PASSIVE, W.KIND_OBJECTIVE, x, y, 0.0, True, busy=placed)
         for q in self.campaign.objectives():
-            targets = self.objective_targets(q, things)
-            if targets:
-                x, y, what = targets[0]
-                placed = True
-            elif q.x is not None and not (q.done or q.failed) and not q.items:
-                x, y, what, placed = q.x, q.y, "", True
-            else:
-                x, y, what, placed = self.main[0], self.main[1], "", False
-            t = W.Thing(0, b"ques", q.title, W.NEUTRAL_PASSIVE, W.KIND_OBJECTIVE, x, y, 0.0, True,
-                        busy=placed)
-            sub = "Finished" if q.done or q.failed else "Main quests" if q.required else "Optional quests"
-            text = self.campaign.line(q)
-            if placed:
-                text += f", {what + ' ' if what else ''}{self.where(x, y)}"
+            over = q.done or q.failed
+            sub = "Finished" if over else "Main quests" if q.required else "Optional quests"
+            goals = self.campaign.goals(q)
+            for key, goal in goals or [(None, None)]:
+                text = self.campaign.line(q, goal)
+                targets = self.objective_targets(q, key, goal, things) if goal else []
+                if not targets:
+                    out.append((text, thing(q, self.main[0], self.main[1], False), sub))
+                    continue
+                text += ", " + self._target_words(targets[0])
                 if len(targets) > 1:
                     text += f", 1 of {len(targets)} places"
-            out.append((text, t, sub, q))
-        out.sort(key=lambda e: (not e[1].busy, e[1].dist(*self.main) if e[1].busy else 0))
-        return [e[:3] for e in out]
+                    for i, p in enumerate(targets):
+                        places.append((f"{self._target_words(p)}, place {i + 1} of {len(targets)} for {goal}",
+                                       thing(q, p[0], p[1], True), "Places"))
+                out.append((text, thing(q, targets[0][0], targets[0][1], True), sub))
+        out.sort(key=lambda e: (e[2] == "Finished", not e[1].busy, e[2] != "Main quests",
+                                e[1].dist(*self.main) if e[1].busy else 0))
+        return out + places
 
     def objective_of(self, t):
         return next((q for q in self.campaign.objectives() if q.title == t.name), None)
@@ -1628,16 +1710,46 @@ class Match(CardMenu):
             self.say(f"{t.name}: no longer in the quest log")
             return
         text = self.campaign.details(q)
-        targets = self.objective_targets(q)
-        if targets:
-            text += ". Places: " + ", ".join(
-                f"{n + ' ' if n else ''}{self.where(x, y)}" for x, y, n in targets[:6])
+        things = self.world.snapshot()
+        goals = self.campaign.goals(q)
+        for key, goal in goals:
+            targets = self.objective_targets(q, key, goal, things)
+            if targets:
+                text += (f". Places for {goal}: " if len(goals) > 1 else ". Places: ") + ", ".join(
+                    self._target_words(p) for p in targets[:6])
         self.say(text)
+
+    def _slot_check(self, things):
+        """The map's own user slot is you, as soon as it has a thing on the map. Checked on
+        every look, not once: an opening cutscene can keep your hero off the map (the first
+        Prologue mission: Thrall), and the guess at the start then took the player whose
+        units stood there (the grunts waiting for him). The scanner saw only through their
+        eyes and Thrall was not yours until a saved game was loaded."""
+        slot = self.campaign.user_slot()
+        if slot is None or slot == self.me:
+            return
+        theirs = [t for t in things if t.owner == slot and t.kind != W.KIND_ITEM]
+        if not theirs:
+            return
+        log(f"CAMPAIGN you are player {slot} (the map's user slot), not {self.me}")
+        self.me = slot
+        self.world.eye_owners = self._eye_owners()
+        halls = [t for t in theirs if t.tid in TOWN_HALLS]
+        first = halls[0] if halls else next((t for t in theirs if t.in_play), theirs[0])
+        self.main = (first.x, first.y)
+        self.known = None
+        self.bases = []
+        # What was seen through the wrong player's eyes is not yours: seen again from now.
+        self.explored, self._explored_from = set(), set()
+        self.neutral_seen, self.mines_seen = set(), set()
+        self.enemy_buildings, self.last_seen = {}, {}
+        self.pick, self.index = None, -1
 
     def _campaign_check(self, things):
         """Tells the campaign map (every 3 seconds for the first minutes of a match); then
         the map's own user slot decides which player is you."""
         if self.campaign.map_key is not None and self.campaign.map_key == self._identified:
+            self._slot_check(things)
             return
         if self.campaign.catalog is None:
             return
@@ -1650,16 +1762,7 @@ class Match(CardMenu):
         self._identified = self.campaign.map_key
         self.bases = []                       # again, with the map's start positions
         self._quests_back(things)
-        slot = self.campaign.user_slot()
-        if slot is not None and slot != self.me and any(t.owner == slot for t in things):
-            log(f"CAMPAIGN you are player {slot} (the map's user slot), not {self.me}")
-            self.me = slot
-            self.world.eye_owners = self._eye_owners()
-            halls = [t for t in things if t.owner == slot and t.tid in TOWN_HALLS]
-            first = halls[0] if halls else next((t for t in things if t.owner == slot), None)
-            if first:
-                self.main = (first.x, first.y)
-            self.known = None
+        self._slot_check(things)
         name = self.campaign.map.get("name") or "a campaign map"
         n = len(self.campaign.objectives())
         # A map that opens with a cutscene: quiet from the start (the check in the watch
@@ -1771,18 +1874,29 @@ class Match(CardMenu):
             self.pick = None
             self.say(f"No {self.cat_name().lower()} now")
             return
+        opened = self.index >= 0
         if prev is not None:        # keep the place when the list changed under us
-            for i, e in enumerate(self.items):
-                o = e[1]
-                if o.addr == prev.addr and (prev.addr or (o.name == prev.name and abs(o.x - prev.x) < 1
-                                                          and abs(o.y - prev.y) < 1)):
-                    self.index = i
-                    break
-        if self.index < 0:
-            self.index = 0 if step > 0 else len(self.items) - 1
-        else:
-            self.index = max(0, min(len(self.items) - 1, self.index + step))
-        self.choose()
+            same = [i for i, e in enumerate(self.items) if same_thing(e[1], prev)]
+            if same:                # (objectives of one quest can share a place: the nearest in the list)
+                self.index = min(same, key=lambda i: abs(i - self.index))
+                opened = True
+            elif self.index >= 0 and step > 0:
+                self.index -= 1     # it is gone: the next one has its place now
+            if prev.kind == W.KIND_TREE and self.index >= 0:
+                # Trees fall all the time, and their group moves down the list with its nearest
+                # one: go on from the distance you were at, so none is skipped.
+                d = prev.dist(*self.main)
+                far = [i for i, e in enumerate(self.items) if e[1].dist(*self.main) >= d]
+                if step > 0:
+                    far = [i for i in far if not same_thing(self.items[i][1], prev)]
+                    self.index = far[0] - 1 if far else len(self.items) - 1
+                else:
+                    self.index = far[0] if far else len(self.items)
+        # The list stops at both ends, and says so; it opens at its top whichever key comes first.
+        last = len(self.items) - 1
+        to = max(self.index, -1 if step > 0 else 0) + step if opened else 0
+        self.index = max(0, min(last, to))
+        self.choose("" if to == self.index else "Top. " if to < 0 else "Bottom. ")
 
     def jump(self, where):
         self.refresh()
@@ -1792,10 +1906,10 @@ class Match(CardMenu):
         self.index = 0 if where == 0 else len(self.items) - 1
         self.choose()
 
-    def choose(self):
+    def choose(self, before=""):
         e = self.items[self.index]
         self.pick = e[1]
-        self.say(self.label(e, self.index))
+        self.say(before + self.label(e, self.index))
 
     # ------------------------------------------------------------ camera and clicks
     def tap(self, x, y, right=False):
