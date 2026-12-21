@@ -1,8 +1,25 @@
-# WC3 Access 0.4 - Controls
+# WC3 Access 0.5 - Controls
 
 Every key WC3 Access adds to Warcraft III: Reforged. The keys only work while Warcraft III is the window in front. Keys held with Insert, Caps Lock or the Windows key pass straight through, so your screen reader's own commands keep working.
 
 For installing and a first game, see "How to use" (HOW-TO-USE.md).
+
+
+## Accessibility settings
+
+Ctrl+F1 opens the settings, in the menus and in a match.
+
+- Up and Down arrows: the settings (Home and End: first and last).
+- Left and Right arrows: change the value. Hold Shift for bigger steps. Enter also changes the voice.
+- Escape or Ctrl+F1: close.
+
+The settings are:
+
+- Voice: your screen reader, or the Windows voice.
+- Speech rate: how fast WC3 Access speaks, from 0 to 100 percent. 50 is normal: with NVDA, your NVDA speed. 100 is twice as fast, 0 is half as fast.
+- Speech volume: how loud WC3 Access speaks, from 10 to 100 percent. 100 is full: with NVDA, your NVDA volume.
+
+Speech rate and volume work with NVDA (2024.1 or later) and with the Windows voice. They change only what WC3 Access says, not NVDA's own speech. Other screen readers, such as JAWS, keep their own rate and volume; there the menu says "for the Windows voice only". When no screen reader is running, WC3 Access uses the Windows voice. WC3 Access remembers your settings.
 
 
 ## Menus

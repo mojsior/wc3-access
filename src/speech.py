@@ -1,5 +1,11 @@
-"""Speech through Tolk: NVDA, JAWS and other screen readers, or the Windows voice (SAPI)
-when none is running. Everything spoken is also written to the log (SPEAK! interrupts,
+"""Speech through Tolk to NVDA, JAWS and other screen readers, or through the mod's own
+Windows voice (sapi.py) when none is running or the settings (Ctrl+F1) choose it.
+
+The settings' speech rate and volume: the Windows voice takes them as they are. NVDA gets
+the text as SSML, <prosody rate="150%" volume="80%">, which NVDA reads as a share of its
+own rate and volume (rate 50 and volume 100 are NVDA as set). That needs NVDA's newer
+controller (speech\nvdaControllerClient.dll, speakSsml, NVDA 2024.1 or later); with an
+older NVDA, or another screen reader, the text goes through Tolk as before. Everything spoken is also written to the log (SPEAK! interrupts,
 SPEAK+ queues after what is being said)."""
 import ctypes
 import threading
@@ -13,6 +19,10 @@ from log import log
 _lock = threading.Lock()
 MOD_SETTLE = 0.12      # seconds after Shift or Control goes down
 _tolk = None
+_voice = None
+_reader = (0.0, "")        # (when looked, the screen reader running: "NVDA", "JAWS" or "")
+_nvda = None               # NVDA's newer controller (speakSsml), or False
+SYMBOL_LEVEL_UNCHANGED, SPEECH_PRIORITY_NORMAL = -1, 0
 
 
 def _load():
@@ -39,6 +49,102 @@ def _load():
     return _tolk
 
 
+def reader_name():
+    """The screen reader running, "" for none (looked at most every 2 seconds)."""
+    global _reader
+    now = time.time()
+    if now - _reader[0] > 2.0:
+        t = _load()
+        _reader = (now, (t and t.Tolk_DetectScreenReader()) or "")
+    return _reader[1]
+
+
+def reader_running():
+    return bool(reader_name())
+
+
+def _load_nvda():
+    global _nvda
+    if _nvda is None:
+        try:
+            n = ctypes.WinDLL(paths.resource("speech", "nvdaControllerClient.dll"))
+            n.nvdaController_speakSsml.argtypes = [ctypes.c_wchar_p, ctypes.c_int,
+                                                   ctypes.c_int, ctypes.c_ubyte]
+            n.nvdaController_speakSsml.restype = ctypes.c_ulong
+            n.nvdaController_cancelSpeech.restype = ctypes.c_ulong
+            _nvda = n
+        except (OSError, AttributeError) as e:
+            log(f"NVDA SSML controller not loaded: {e!r}")
+            _nvda = False
+    return _nvda
+
+
+def reader_takes_settings():
+    """The screen reader in use can be given the rate and volume (NVDA, through SSML)."""
+    return reader_name() == "NVDA" and bool(_load_nvda()) and _ssml_ok
+
+
+_ssml_ok = True            # False once NVDA has refused SSML (too old)
+
+
+def _ssml(text):
+    import settings
+    r, v = settings.values["rate"], settings.values["volume"]
+    rate = 50 + r if r < 50 else 100 + 2 * (r - 50)        # 0: half, 50: as set, 100: double
+    text = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    return f'<speak><prosody rate="{rate}%" volume="{v}%">{text}</prosody></speak>'
+
+
+def _speak_nvda(text, interrupt):
+    """True when NVDA took it as SSML with the settings' rate and volume."""
+    global _ssml_ok
+    import settings
+    if settings.values["rate"] == 50 and settings.values["volume"] == 100:
+        return False                       # NVDA as set: plain text through Tolk
+    if not reader_takes_settings():
+        return False
+    n = _nvda
+    if interrupt:
+        n.nvdaController_cancelSpeech()
+    err = n.nvdaController_speakSsml(_ssml(text), SYMBOL_LEVEL_UNCHANGED,
+                                      SPEECH_PRIORITY_NORMAL, 1)
+    if err:
+        log(f"NVDA refused SSML ({err}): an NVDA before 2024.1? Rate and volume off for NVDA")
+        _ssml_ok = False
+        return False
+    return True
+
+
+def using_reader():
+    import settings
+    return settings.values["voice"] == "reader" and reader_running()
+
+
+def _windows_voice():
+    global _voice
+    if _voice is None:
+        import sapi
+        _voice = sapi.Voice()
+        apply()
+    return _voice
+
+
+def apply():
+    """The settings' rate and volume to the Windows voice; stop the voice not used now."""
+    import settings
+    v = _voice
+    if v is not None:
+        v.rate = round((settings.values["rate"] - 50) / 5)      # SAPI: -10 .. 10
+        v.volume = settings.values["volume"]
+    if using_reader():
+        if v is not None:
+            v.silence()
+    else:
+        t = _load()
+        if t and reader_running():
+            t.Tolk_Silence()
+
+
 quiet = None          # a function: True while a cutscene plays (the mod keeps still)
 _held = []            # what to say once it ends
 
@@ -62,9 +168,17 @@ def speak(text, interrupt=True, keep=False):
     if 0 < wait <= MOD_SETTLE:
         time.sleep(wait)
     with _lock:
-        t = _load()
-        if t:
-            t.Tolk_Output(text, interrupt)
+        if using_reader():
+            if not _speak_nvda(text, interrupt):
+                _load().Tolk_Output(text, interrupt)
+            return
+        v = _windows_voice()
+        if v.ok:
+            v.speak(text, interrupt)
+        else:
+            t = _load()
+            if t:
+                t.Tolk_Output(text, interrupt)
 
 
 def release():
@@ -77,6 +191,8 @@ def release():
 
 def silence():
     with _lock:
+        if _voice is not None:
+            _voice.silence()
         t = _load()
         if t:
             t.Tolk_Silence()

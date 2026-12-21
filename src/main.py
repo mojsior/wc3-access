@@ -5,6 +5,7 @@ Waits for Warcraft III.exe, then:
   - matches: reads what the player can see from the game's memory, read-only
     (gamemem.py, match.py), and gives the scanner and status keys.
 One keyboard hook takes the mod's keys only while Warcraft III is the window in front.
+Ctrl+F1 opens the accessibility settings (settings.py) anywhere: menus or a match.
 """
 import sys
 import queue
@@ -16,14 +17,16 @@ import speech
 from keyhook import KeyHook, is_down
 from log import log
 
-VERSION = "0.4"
+VERSION = "0.5"
 VK_INSERT, VK_CAPITAL, VK_LWIN, VK_RWIN = 0x2D, 0x14, 0x5B, 0x5C
 
 
 class App:
     def __init__(self):
         import menus
+        import settings
         self.menus = menus.Menus()
+        self.settings = settings.Menu()
         self.match = None
         self.jobs = queue.Queue()
         self.game_in_front = False
@@ -39,6 +42,9 @@ class App:
             return False
         if is_down(VK_INSERT) or is_down(VK_CAPITAL) or is_down(VK_LWIN) or is_down(VK_RWIN):
             return False     # screen reader and Windows keys pass
+        if self.settings.wants(vk, ctrl, shift, alt):
+            self.jobs.put(("settings", vk, (ctrl, shift)))
+            return True
         name = self.menus.wants(vk, ctrl, shift, alt)
         if name:
             self.jobs.put(("menu", name, shift))
@@ -60,7 +66,9 @@ class App:
         while True:
             kind, a, b = self.jobs.get()
             try:
-                if kind == "menu":
+                if kind == "settings":
+                    self.settings.key(a, *b)
+                elif kind == "menu":
                     self.menus.key(a, b)
                 elif kind == "match" and self.match is not None:
                     self.match.key(a, *b)

@@ -1,12 +1,20 @@
-# WC3 Access 0.4
+# WC3 Access 0.5
 
 Screen reader access for Warcraft III (Battle.net version, Reforged 3.0.1.24371): the menus, skirmish matches and the campaign, played from the keyboard with a scanner, status keys, Enter menus, camera and clicks. It works similarly to Diablo 4 Access. Speech goes through Tolk, so it uses NVDA (or JAWS and others), or the Windows voice when no screen reader is running. No OCR and no screenshots: the menus are read from their own page code, matches from the game's memory (read only, never written).
 
 WC3 Access is one program, `WC3 Access.exe`, that runs beside the game. Start it before or after Warcraft III; it waits for the game, and its keys work only while the game is in front.
 
-**Download:** the latest release on the [Releases page](https://github.com/seanslayer7811/wc3-access/releases/latest): `WC3.Access.Setup.exe` (installs everything, adds a shortcut) or `WC3Access-0.4.zip` (unzip, run `Install.cmd`, start `WC3 Access.exe`).
+**Download:** the latest release on the [Releases page](https://github.com/seanslayer7811/wc3-access/releases/latest): `WC3.Access.Setup.exe` (installs everything, adds a shortcut) or `WC3Access-0.5.zip` (unzip, run `Install.cmd`, start `WC3 Access.exe`).
 
 **Guides:** [How to use](docs/HOW-TO-USE.md) (install, settings, a first skirmish, the campaign, troubleshooting) and [Controls](docs/CONTROLS.md) (every key, in one list). The rest of this page is the full detail.
+
+## Accessibility settings (Ctrl+F1)
+**Ctrl+F1** opens the settings, in the menus or in a match. **Up / Down** go through them, **Left / Right** change a value (**Shift** for bigger steps), and **Escape** or **Ctrl+F1** closes the menu.
+- **Voice**: your screen reader (the default) or the Windows voice.
+- **Speech rate**: 0 to 100 percent. 50 is normal (with NVDA, your NVDA speed), 100 twice as fast, 0 half as fast.
+- **Speech volume**: 10 to 100 percent. 100 is full (with NVDA, your NVDA volume).
+
+Speech rate and volume work with NVDA 2024.1 or later (the mod sends its speech to NVDA as SSML) and with the Windows voice; they change only what the mod says, not NVDA's own speech. Other screen readers, such as JAWS, keep their own. Without a screen reader the Windows voice is used. The settings are kept in `%LOCALAPPDATA%\WC3 Access\data\settings.json`.
 
 ## Keys (in any menu)
 - **Up / Down**, or **Tab / Shift+Tab**: previous / next control. Each one is read with its type, value and position ("Water, slider, Medium, 16 of 24").

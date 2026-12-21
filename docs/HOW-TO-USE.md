@@ -1,4 +1,4 @@
-# WC3 Access 0.4 - How to use
+# WC3 Access 0.5 - How to use
 
 WC3 Access makes Warcraft III: Reforged playable with a screen reader. It reads the menus and, in a match, tells you what is on the map and lets you give orders from the keyboard. It speaks through NVDA, JAWS or other screen readers (through Tolk), or through the Windows voice when no screen reader is running.
 
@@ -31,7 +31,7 @@ Run the setup again to update, or press U in it to uninstall.
 
 ### By hand, from the zip
 
-1. Download "WC3Access-0.4.zip" from the release page and unzip it to any folder (for example Documents\WC3 Access).
+1. Download "WC3Access-0.5.zip" from the release page and unzip it to any folder (for example Documents\WC3 Access).
 2. Close Warcraft III.
 3. Double-click "Install.cmd" in that folder and answer Yes when Windows asks. It copies one file, winmm.dll, into the game's folder, next to BlizzardBrowser.exe. That file only lets WC3 Access read the menus.
 
@@ -46,6 +46,19 @@ Set these once in the game's Options:
 
 - Hotkeys: keep the default hotkeys, with the grid layout off. WC3 Access presses the game's own default keys.
 - Sound: turn subtitles on, so campaign dialogue is read with the speaker's name.
+
+
+## WC3 Access settings
+
+Press Ctrl+F1 for the accessibility settings, in the menus or in a match. Up and Down go through them, Left and Right change a value, and Escape closes the menu.
+
+- Voice: your screen reader, or the Windows voice.
+- Speech rate: 50 percent is normal (with NVDA, your NVDA speed), 100 is twice as fast, 0 half as fast.
+- Speech volume: 100 percent is full (with NVDA, your NVDA volume), down to 10 percent.
+
+Rate and volume work with NVDA and with the Windows voice, and change only what WC3 Access says. Other screen readers, such as JAWS, keep their own rate and volume.
+
+WC3 Access remembers your settings.
 
 
 ## Start playing
@@ -148,7 +161,7 @@ The first time you start a mission, WC3 Access reads the campaign maps from your
 - By hand: close Warcraft III, double-click "Uninstall.cmd" in the WC3 Access folder (it removes winmm.dll from the game folder), then delete the folder.
 
 
-## Limits in 0.4
+## Limits in 0.5
 
 - Online play has been tried in a few Battle.net matches only.
 - Only the selected unit's health is known (from its panel); the scanner does not give health yet.
