@@ -17,7 +17,7 @@ import speech
 from keyhook import KeyHook, is_down
 from log import log
 
-VERSION = "0.5"
+VERSION = "0.6"
 VK_INSERT, VK_CAPITAL, VK_LWIN, VK_RWIN = 0x2D, 0x14, 0x5B, 0x5C
 
 

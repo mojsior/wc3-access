@@ -18,7 +18,7 @@ import paths
 from log import log
 
 CACHE = "buttons.json"
-VERSION = 1
+VERSION = 2
 
 LISTS = {"builds": "builds", "trains": "trains", "researches": "researches", "upgrade": "upgrade",
          "sellitems": "sell", "sellunits": "sell", "makeitems": "sell"}
@@ -200,6 +200,11 @@ def build(casc):
             cost = [_num(row.get("Cost1")) or 0]
         if cost is not None and oid in obj:
             obj[oid]["cost"] = cost
+        # A unit's level (UnitBalance): a creep camp's level is its creeps' levels added up.
+        if "goldcost" in row and "level" in row:
+            lvl = _num(row.get("level"))
+            if isinstance(lvl, (int, float)) and lvl > 0:
+                obj.setdefault(oid, {})["lvl"] = int(lvl)
 
     def field(m):
         """<AHbz,DataA1> in a description: that value from the game's tables."""
@@ -220,7 +225,7 @@ def build(casc):
     # Only what can be a button or holds a list of them.
     keep = {k: v for k, v in obj.items()
             if any(x in v for x in ("pos", "rpos", "upos", "str", "builds", "trains", "researches",
-                                    "upgrade", "sell", "abils", "heroabils"))}
+                                    "upgrade", "sell", "abils", "heroabils", "lvl"))}
     return keep
 
 
@@ -262,6 +267,11 @@ class Book:
             if "name" in o and len(oid) == 4:
                 self.by_name.setdefault(o["name"], []).append(oid)
         self.commands = [k for k in self.obj if k.startswith("Cmd")]
+
+    def level(self, tid):
+        """A unit type's level (tid as in memory, b"ngnb"), or 0 when the data has none."""
+        o = self.obj.get(tid.decode("latin1") if isinstance(tid, bytes) else tid) or {}
+        return o.get("lvl", 0)
 
     def tid_for(self, name):
         """The type id of a unit by its name, when only one type has it."""

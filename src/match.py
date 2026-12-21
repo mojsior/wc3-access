@@ -67,7 +67,37 @@ VK_OEM_4, VK_OEM_6 = 0xDB, 0xDD        # [ ]
 VK_OEM_5 = 0xDC                          # \ (below Enter)
 CTRL_SHIFT_KEYS = {ord(c): c for c in "RSUBEOKJMIC"}
 VK_F2 = 0x71
+# The minimap on the screen, in units of u (the screen's height / 0.6): its centre right of
+# the 0.8 u interface's left edge and up from the bottom, and its square's side. The square
+# shows the map's playable area, centred, its longer side filling it (mapindex.py).
+MM_CX, MM_CY, MM_SIDE = 0.07919, 0.07606, 0.13936
+MM_MODEL = 2                 # the saved minimap offsets of other reckonings are not used
 CTRL_F_KEYS = {0x71: "F2", 0x72: "F3", 0x73: "F4", 0x74: "F5", 0x75: "F6", 0x76: "F7", 0x77: "F8"}
+
+def plural(name):
+    """'Gnoll Poacher' -> 'Gnoll Poachers' (the last word: Harpies, Wolves, Footmen)."""
+    head, _, last = name.rpartition(" ")
+    low = last.lower()
+    if low in ("magi", "children", "men", "people") or low.endswith("men"):
+        word = last
+    elif low.endswith("man"):
+        word = last[:-3] + "men"
+    elif low.endswith("f") and low not in ("chief", "reef"):
+        word = last[:-1] + "ves"
+    elif low.endswith("y") and low[-2:-1] not in "aeiou":
+        word = last[:-1] + "ies"
+    elif low.endswith(("s", "x", "ch", "sh")):
+        word = last + "es"
+    else:
+        word = last + "s"
+    return f"{head} {word}" if head else word
+
+
+# Scanner entries that are only a place: what Home, Enter and End say about them.
+PLACE_WORDS = {b"strt": "A start position", b"gone": "Its gold mine collapsed",
+               b"camp": "A cleared creep camp"}
+CAMP_LINK = 600              # creeps this near each other at the start are one camp
+CAMP_JOIN = 900              # creeps that appear later this near a camp's home join it
 
 TOWN_HALLS = {b"htow", b"hkee", b"hcas", b"ogre", b"ostr", b"ofrt", b"unpl", b"unp1", b"unp2",
               b"etol", b"etoa", b"etoe"}
@@ -154,6 +184,8 @@ class Match(CardMenu):
         self._cut_votes = 0
         speech.quiet = lambda: self.cutscene
         self._cal_rect = None        # the map edges the offset was learned on
+        self._play = None            # the playable area the minimap shows (mapindex.py)
+        self._play_for = None        # (map edges, campaign map, maps read) it was found for
         self.chat = False            # the game's chat box is open
         self.sel_name = ""           # the selection's name last said
         self.hero_names = {}         # unit address -> a hero's own name, learned from the panel
@@ -168,6 +200,7 @@ class Match(CardMenu):
         self.gathering = {}          # worker addr -> ("mine", mine addr) or ("tree", tree cell)
         self.last_seen = {}          # addr -> the thing as you last saw it (not yours)
         self.neutral_seen = set()    # hostile neutral buildings seen once
+        self.camps = []              # creep camps (creep_camps): their creeps, home, level
         self._tree_index = (None, {})
         self.messages = []           # game messages said, newest last
         self.mines_seen = set()      # gold mines you have seen
@@ -299,6 +332,9 @@ class Match(CardMenu):
         things = self.world.snapshot()
         self._explore(things)
         self.mines = self._known_mines(things, every=True)
+        # Creep camps as they stand at the start, every creep at home.
+        self.camps = []
+        self._update_camps()
         self.active = True
         self.restarting = False
         self.world.hurry = False          # a match is on: the searches give the game way
@@ -617,6 +653,7 @@ class Match(CardMenu):
         self.gathering = {}
         self.last_seen = {}
         self.neutral_seen = set()
+        self.camps = []
         self.known = None
         self.enemy_kinds = set()
         self.foes_seen = {}        # enemies and creeps in sight lately: addr -> (thing, when)
@@ -1350,6 +1387,83 @@ class Match(CardMenu):
             out.append((W.Thing(0, b"tree", "Trees", W.NEUTRAL_PASSIVE, W.KIND_TREE, x, y, 0.0, True), n))
         return out
 
+    # ------------------------------------------------------------ creep camps
+    def _update_camps(self):
+        """Creeps grouped into camps as they stand at the start; creeps that appear later
+        (a campaign's) join the camp near them or make a new one. A camp's creeps are known
+        by address and type, so one that wanders off chasing someone is still counted."""
+        everything = self.world.snapshot(hidden=True)
+        alive = {t.addr: t for t in everything
+                 if t.owner == W.NEUTRAL_HOSTILE and t.kind in (W.KIND_GROUND, W.KIND_AIR, 1)}
+        known = {a for c in self.camps for a in c["members"]}
+        new = [t for t in alive.values() if t.in_play and t.addr not in known]
+        # New creeps: those near each other are one group.
+        groups = []
+        for t in new:
+            near = [g for g in groups if any(math.hypot(t.x - o.x, t.y - o.y) < CAMP_LINK for o in g)]
+            merged = [t]
+            for g in near:
+                merged += g
+                groups.remove(g)
+            groups.append(merged)
+        for g in groups:
+            x = sum(t.x for t in g) / len(g)
+            y = sum(t.y for t in g) / len(g)
+            home = min(self.camps, key=lambda c: math.hypot(c["x"] - x, c["y"] - y), default=None)
+            if home is None or math.hypot(home["x"] - x, home["y"] - y) > CAMP_JOIN:
+                home = {"x": x, "y": y, "members": {}, "names": {}, "seen": False}
+                self.camps.append(home)
+            for t in g:
+                home["members"][t.addr] = t.tid
+                home["names"][t.addr] = t.name
+        for c in self.camps:
+            c["alive"] = [alive[a] for a, tid in c["members"].items()
+                          if a in alive and alive[a].tid == tid]
+            if any(t.seen for t in c["alive"]):
+                c["seen"] = True
+        return self.camps
+
+    def _level(self, tids):
+        book = self.campaign.book
+        return sum(book.level(t) for t in tids) if book else 0
+
+    def creep_camps(self, things):
+        """Scanner entries: each creep camp with its level (its creeps' levels added up, as
+        players count them), how many creeps and which; then the cleared camps. In a skirmish
+        every camp, as the minimap marks them; in the campaign the ones seen or explored."""
+        out = []
+        for c in self._update_camps():
+            if self.in_campaign() and not (c["seen"] or self.explored_at(c["x"], c["y"])):
+                continue
+            where = self.where(c["x"], c["y"])
+            if c["alive"]:
+                live = c["alive"]
+                kinds = {}
+                for t in sorted(live, key=lambda t: -self._level([t.tid])):
+                    kinds[t.name] = kinds.get(t.name, 0) + 1
+                who = ", ".join(n if k == 1 else f"{k} {plural(n)}" for n, k in kinds.items())
+                lvl = self._level([t.tid for t in live])
+                size = f"{len(live)} {'unit' if len(live) == 1 else 'units'}"
+                text = f"Creeps, {f'level {lvl}, ' if lvl else ''}{size}: {who}, {where}"
+                # The strongest creep stands for the camp: Home selects it, Enter orders there.
+                lead = max(live, key=lambda t: (self._level([t.tid]), -t.dist(c["x"], c["y"])))
+                out.append((text, lead, "Camps"))
+            else:
+                lvl = self._level(list(c["members"].values()))
+                text = f"Creeps cleared, {f'level {lvl}, ' if lvl else ''}{where}"
+                t = W.Thing(0, b"camp", "Cleared creep camp", W.NEUTRAL_HOSTILE, W.KIND_OBJECTIVE,
+                            c["x"], c["y"], 0.0, True)
+                out.append((text, t, "Cleared"))
+        out.sort(key=lambda e: (e[2] == "Cleared", e[1].dist(*self.main)
+                                if e[2] == "Cleared" else self._camp_dist(e)))
+        return out
+
+    def _camp_dist(self, e):
+        """An open camp's distance from your main: from its home, not from where its
+        strongest creep has wandered."""
+        c = next((c for c in self.camps if e[1].addr in c["members"]), None)
+        return math.hypot(c["x"] - self.main[0], c["y"] - self.main[1]) if c else e[1].dist(*self.main)
+
     def collect(self, name):
         if name == "Objectives":
             return self._objectives()
@@ -1358,6 +1472,8 @@ class Match(CardMenu):
         self._note_seen(things)
         self._remember_enemy_buildings(things)
         me = self.me
+        if name == "Creeps":
+            return self.creep_camps(things)
         if name == "Resources":
             out = []
             # Both lists strictly from the nearest to your main to the farthest.
@@ -1383,9 +1499,6 @@ class Match(CardMenu):
                 out.append(t)
             elif name == "Enemies" and self.is_enemy(t.owner) and t.seen \
                     and t.kind in (W.KIND_GROUND, W.KIND_AIR, 1):
-                out.append(t)
-            elif name == "Creeps" and t.owner == W.NEUTRAL_HOSTILE and t.seen \
-                    and t.kind != W.KIND_BUILDING:
                 out.append(t)
             elif name == "Allies" and self.is_friend(t.owner) and t.seen \
                     and t.kind in (W.KIND_GROUND, W.KIND_AIR, 1, W.KIND_BUILDING):
@@ -1701,9 +1814,9 @@ class Match(CardMenu):
         return next((q for q in self.campaign.objectives() if q.title == t.name), None)
 
     def say_objective(self, t):
-        if t.tid in (b"strt", b"gone"):
-            self.say(("Its gold mine collapsed" if t.tid == b"gone" else "A start position") +
-                     ", no building there: End moves the camera there", remember=False)
+        if t.tid in PLACE_WORDS:
+            self.say(f"{PLACE_WORDS[t.tid]}, nothing there to use: End moves the camera there",
+                     remember=False)
             return
         q = self.objective_of(t)
         if not q:
@@ -1779,8 +1892,9 @@ class Match(CardMenu):
         n = f"{i + 1} of {len(self.items)}"
         if t.kind == W.KIND_OBJECTIVE:
             return f"{lab}, {n}"
-        if lab:          # a base, a gold mine or trees
+        if lab:          # a base, a gold mine, trees or a creep camp
             extra = "" if t.name == "Gold Mine" or t.kind == W.KIND_TREE or lab.startswith(t.name) \
+                or entry[2] == "Camps" \
                 or ", objective" in lab \
                 else f", {t.name}"
             return f"{lab}{extra}, {n}"
@@ -1892,11 +2006,12 @@ class Match(CardMenu):
                     self.index = far[0] - 1 if far else len(self.items) - 1
                 else:
                     self.index = far[0] if far else len(self.items)
-        # The list stops at both ends, and says so; it opens at its top whichever key comes first.
+        # The list stops at both ends (the end's entry is said again: no "Top" or "Bottom", the
+        # player asked); it opens at its top whichever key comes first.
         last = len(self.items) - 1
         to = max(self.index, -1 if step > 0 else 0) + step if opened else 0
         self.index = max(0, min(last, to))
-        self.choose("" if to == self.index else "Top. " if to < 0 else "Bottom. ")
+        self.choose()
 
     def jump(self, where):
         self.refresh()
@@ -1943,26 +2058,32 @@ class Match(CardMenu):
         if not s:
             return None
         left, top, w, h, u, x0 = s
-        k = 0.1421 * u / 16218.0           # pixels per world unit (measured on a 128 x 128 map)
-        cx = cy = 0.0
+        # The minimap shows the map's playable area (the whole map less its border), centred,
+        # its longer side MM_SIDE * u across; measured on Lost Temple, Prologue and Human06.
         m = self.world.map_rect
+        if m and m != self._cal_rect:
+            self._cal_rect = m
+            self._cam_edge = None
+            # What earlier games on this map size and screen taught (saved): the first
+            # End of a match lands at once instead of after two or three clicks.
+            self._mm_key = f"{[round(v) for v in m]}|{left},{top},{w}x{h}"
+            saved = self._mm_load().get(self._mm_key) or {}
+            # An offset learned against the old reckoning (whole map, not its playable
+            # area) is wrong now; where the clicks went stays true.
+            self.cal = list(saved.get("cal") or [0.0, 0.0]) if saved.get("model") == MM_MODEL else [0.0, 0.0]
+            sm = saved.get("samples") or [[], []]
+            self._mm_samples = ([tuple(q) for q in sm[0]], [tuple(q) for q in sm[1]])
         if m:
-            # The minimap shows the whole map, its longer side filling the square, centred:
-            # a map that is not 128 x 128, or not centred on 0, 0 (most campaign maps).
-            k *= 16384.0 / max(m[2] - m[0], m[3] - m[1])
-            cx, cy = (m[0] + m[2]) / 2, (m[1] + m[3]) / 2
-            if m != self._cal_rect:
-                self._cal_rect = m
-                self._cam_edge = None
-                # What earlier games on this map size and screen taught (saved): the first
-                # End of a match lands at once instead of after two or three clicks.
-                self._mm_key = f"{[round(v) for v in m]}|{left},{top},{w}x{h}"
-                saved = self._mm_load().get(self._mm_key) or {}
-                self.cal = list(saved.get("cal") or [0.0, 0.0])
-                sm = saved.get("samples") or [[], []]
-                self._mm_samples = ([tuple(q) for q in sm[0]], [tuple(q) for q in sm[1]])
-        px = x0 + 0.0790 * u + (x - cx) * k + self.cal[0]
-        py = top + h - 0.0783 * u - (y - cy) * k + self.cal[1]
+            # Again when the maps are read or the campaign map is known.
+            want = (m, self.campaign.map_key, self.campaign.maps is not None)
+            if self._play is None or self._play_for != want:
+                self._play_for = want
+                self._play = self._playable(m)
+        p = self._play if m else (-7936.0, -8192.0, 7936.0, 7680.0)    # no edges: Lost Temple's
+        k = MM_SIDE * u / max(p[2] - p[0], p[3] - p[1])                  # pixels per world unit
+        cx, cy = (p[0] + p[2]) / 2, (p[1] + p[3]) / 2
+        px = x0 + MM_CX * u + (x - cx) * k + self.cal[0]
+        py = top + h - MM_CY * u - (y - cy) * k + self.cal[1]
         # Learned from where earlier clicks took the camera (the minimap may show only the
         # map's playable part, smaller than its edges): pixel = a * world + b, each way.
         fx, fy = self._mm_fit(0, k), self._mm_fit(1, -k)
@@ -1971,6 +2092,48 @@ class Match(CardMenu):
         if fy:
             py = fy[0] * y + fy[1]
         return px, py, k
+
+    def _playable(self, m):
+        """The playable area of the map whose edges are m, from its map file's border
+        (mapindex.py); the editor's default border when the map is not known (yet). Maps
+        that share these edges but not the border: the likeliest now, and the one whose
+        camera limits the game holds settled in the background."""
+        import mapindex
+        idx = self.campaign.maps
+        key = self.campaign.map_key if self.in_campaign() else None
+        cands = mapindex.candidates(idx, m, key)
+        if not cands:
+            log(f"MAP border not known ({'maps not read yet' if idx is None else 'map not found'}): "
+                f"the default {mapindex.DEFAULT_MARGINS}")
+            return mapindex.playable(m, mapindex.DEFAULT_MARGINS)
+        margins, names, _ = cands[0]
+        log(f"MAP border {margins} ({', '.join(names[:3])}"
+            f"{f'; {len(cands)} borders share these edges' if len(cands) > 1 else ''})")
+        if len(cands) > 1:
+            want = self._play_for
+            threading.Thread(target=self._settle_border, args=(m, cands, want),
+                             name="border", daemon=True).start()
+        return mapindex.playable(m, margins)
+
+    def _settle_border(self, m, cands, want):
+        """Of maps with the same edges, the one whose camera limits (left, bottom, right,
+        top) are in the game's memory most often: the map being played (the lobby's map
+        list keeps the others' once or twice). A memory search of a few seconds."""
+        import mapindex
+        best, most = None, 0
+        for margins, names, cams in cands:
+            n = 0
+            for c in cams:
+                try:
+                    n += len(self.world.p.find_all(struct.pack("<4f", *c), 4, limit=50))
+                except Exception as e:
+                    log(f"MAP border search failed: {e!r}")
+                    return
+            if n > most:
+                best, most = (margins, names), n
+        if best and self._play_for == want and best[0] != cands[0][0]:
+            self._play = mapindex.playable(m, best[0])
+            log(f"MAP border {best[0]} ({', '.join(best[1][:3])}): its camera limits are in memory {most} times")
 
     def _mm_fit(self, axis, k):
         """(a, b) with pixel = a * world + b along one axis, from the clicks so far; None
@@ -2068,7 +2231,7 @@ class Match(CardMenu):
         if not key:
             return
         allm = self._mm_load()
-        allm[key] = {"cal": list(self.cal),
+        allm[key] = {"model": MM_MODEL, "cal": list(self.cal),
                      "samples": [list(map(list, self._mm_samples[0])), list(map(list, self._mm_samples[1]))]}
         if time.time() - getattr(self, "_mm_saved_at", 0.0) < 3:
             return
@@ -2200,7 +2363,7 @@ class Match(CardMenu):
                 self.say("The game is not in front", remember=False)
                 return
             # Said at once; the camera glides there meanwhile.
-            self.say(f"Camera on {t.name}" if t.tid in (b"strt", b"gone") else
+            self.say(f"Camera on {t.name}" if t.tid in PLACE_WORDS else
                      f"Camera on the place for {t.name}", remember=False)
             self.camera_go(t.x, t.y)
             return
@@ -2333,10 +2496,10 @@ class Match(CardMenu):
 
     def _place_words(self, t):
         """"the place for Rescue Grommash"; a base without a gold mine by its number."""
-        if t.tid in (b"strt", b"gone"):
+        if t.tid in PLACE_WORDS:
             b = self.base_of(t.x, t.y)
-            what = "start position" if t.tid == b"strt" else "collapsed gold mine"
-            return f"B{b[0]}, the {what}" if b else f"the {what}"
+            what = {b"strt": "start position", b"gone": "collapsed gold mine"}.get(t.tid, t.name.lower())
+            return f"B{b[0]}, the {what}" if b and t.tid != b"camp" else f"the {what}"
         return f"the place for {t.name}"
 
     def click_pick(self, right, quiet=False):
@@ -2469,8 +2632,7 @@ class Match(CardMenu):
             self.say("Nothing picked", remember=False)
             return
         if t.kind == W.KIND_OBJECTIVE:
-            self.say("A start position: End moves the camera there" if t.tid == b"strt" else
-                     "Its gold mine collapsed: End moves the camera there" if t.tid == b"gone" else
+            self.say(f"{PLACE_WORDS[t.tid]}: End moves the camera there" if t.tid in PLACE_WORDS else
                      "An objective: Enter reads it, End moves the camera to its place", remember=False)
             return
         if t.kind == W.KIND_TREE:

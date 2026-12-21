@@ -37,7 +37,7 @@ def walk(m, name, sub, bad, cut=None):
     if not cut:
         skipped = [i for i, (a, b) in enumerate(zip(went, order)) if not same(a, b)]
     else:
-        while not m.said[-1].startswith("Bottom. ") and len(went) < n + 3:
+        while m.index < len(m.items) - 1 and len(went) < n + 3:
             m.move(1)
             went.append(m.pick)
         d = [t.dist(*m.main) for t in went]
@@ -47,7 +47,7 @@ def walk(m, name, sub, bad, cut=None):
     if skipped:
         bad.append(f"{where}: {n} entries, Page Down went wrong at {skipped[:6]}")
     n = len(m.items)                               # one less when the only tree there was cut
-    for step, end, word in ((1, n - 1, "Bottom. "), (-1, 0, "Top. ")):
+    for step, end in ((1, n - 1), (-1, 0)):
         if step < 0:
             for _ in range(n - 1):
                 m.move(-1)
@@ -55,7 +55,7 @@ def walk(m, name, sub, bad, cut=None):
             bad.append(f"{where}: at {m.index}, not {end}")
         for _ in range(2):
             m.move(step)
-            if m.index != end or not m.said[-1].startswith(word):
+            if m.index != end or m.said[-1].startswith(("Top", "Bottom")):
                 bad.append(f"{where}: past the end: {m.index}, {m.said[-1][:60]}")
     if name == "Resources":
         d = [t.dist(*m.main) for t in order]

@@ -98,6 +98,7 @@ def make_match(g, catalog):
     m.mines, m.bases, m.mines_ever, m.mines_seen = [], [], {}, set()
     m.explored, m._explored_from = set(), set()
     m.enemy_buildings, m.last_seen, m.neutral_seen = {}, {}, set()
+    m.camps = []
     m.cat_now, m.cat_total, m.sub, m.index, m.items, m.pick = "Objectives", 0, 0, -1, [], None
     m.said, m.been = [], {}
     m.say = lambda t, **k: m.said.append(t)

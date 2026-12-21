@@ -1,4 +1,4 @@
-# WC3 Access 0.5 - Controls
+# WC3 Access 0.6 - Controls
 
 Every key WC3 Access adds to Warcraft III: Reforged. The keys only work while Warcraft III is the window in front. Keys held with Insert, Caps Lock or the Windows key pass straight through, so your screen reader's own commands keep working.
 
@@ -51,8 +51,9 @@ Each control is read with its type, value and position, for example "Water, slid
 The scanner lists what you can see on the map, nearest to your main base first. Points are said short: B1 is your main base, "B4 enemy", "B6 empty", "B7 not seen".
 
 - Ctrl+Page Down / Ctrl+Page Up: next / previous category. Categories: Units, Buildings, Enemies, Resources, Creeps, Neutral, Items. In the campaign also Allies and Objectives. Empty categories are skipped.
-- Shift+Page Down / Shift+Page Up: next / previous subcategory (for example Units: All, Heroes, Army, Air, Workers, then each kind).
-- Page Down / Page Up: next / previous thing in the list. Gold mines and trees go from the nearest to your main base to the farthest. The list stops at both ends and says "Top" or "Bottom".
+- Shift+Page Down / Shift+Page Up: next / previous subcategory (for example Units: All, Heroes, Army, Air, Workers, then each kind; Creeps: Camps, Cleared).
+- Creeps lists the creep camps: "Creeps, level 9, 3 units: Ogre Mauler, Gnoll Brute, Gnoll Poacher, north of B2". The level is the camp's creeps' levels added up. Home, Enter and the brackets act on the camp's strongest creep. A camp you have killed stays at the end: "Creeps cleared, level 9".
+- Page Down / Page Up: next / previous thing in the list. Gold mines and trees go from the nearest to your main base to the farthest. The list stops at both ends: past the last thing it says the last one again.
 - Ctrl+Home / Ctrl+End: first / last thing in the list.
 - Shift+Down / Shift+Up: next / previous base on the map (every gold mine and start position). The base becomes the pick.
 - End: move the camera to the pick.

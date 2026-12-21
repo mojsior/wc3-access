@@ -945,6 +945,7 @@ class Campaign:
         self.dest_names = {}          # destructable type id -> name (Gate, Rock Chunks)
         self.build_times = {}         # what each button takes (load_build_times)
         self.book = None              # every command card button, from the game's data (buttons.Book)
+        self.maps = None              # every map's edges and border (mapindex.py), for the minimap
         self.loaded = threading.Event()   # the catalog is there (or failed)
         self.lock = threading.RLock()
 
@@ -974,6 +975,14 @@ class Campaign:
                     log(f"BUTTONS only {len(obj)} things found in the game's data: menus read from memory")
             except Exception as e:
                 log(f"BUTTONS failed, menus read from memory: {e!r}")
+            try:
+                # Every map's border, for minimap clicks on any map (cached; a minute the
+                # first time).
+                import mapindex
+                self.maps = mapindex.load(game_dir(self.pid), Casc)
+            except Exception as e:
+                log(f"MAPS failed, the minimap is fitted by clicking: {e!r}")
+                self.maps = []
             try:
                 cat = load_catalog(self.pid)
             except Exception as e:
