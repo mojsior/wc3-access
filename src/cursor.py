@@ -15,6 +15,7 @@ Orders go to the cursor: M move, A attack, P patrol (Shift queues), ] the right 
 and the orders go to the thing itself until the arrows move the cursor away.
 """
 import math
+import struct
 import threading
 import time
 
@@ -410,7 +411,7 @@ class MapCursor:
         Not one u stands at (attacking it: the way is open on its side)."""
         out = []
         for a, tid, name, x, y, z, hp in self.world.known_obstacles(lambda *_: True):
-            r = next((v for k, v in self.BLOCK_RADIUS if k in name), 0)
+            r = self.block_radius(name)
             if r and not (u is not None and math.hypot(u.x - x, u.y - y) < r + 48):
                 out.append((a, name, x, y, r))
         return out
@@ -463,6 +464,44 @@ class MapCursor:
     def _blocker_words(self, b):
         sq = self.square_of(b[2], b[3])
         return f"{b[1]}{' at ' + self.square_name(*sq) if sq else ''}"
+
+    def block_radius(self, name):
+        """How far round the gate (rocks, a barricade) of that name the way is shut; 0 for
+        one that shuts nothing (a cage)."""
+        return next((v for k, v in self.BLOCK_RADIUS if k in name), 0)
+
+    def behind_words(self, x, y, e=200):
+        """"behind the Gate at s4" when your selected walkers can't get within e of (x, y),
+        only because a gate (rocks, a barricade) still stands in the way; "" when they can,
+        when there is no way at all, or when not known (nothing of yours selected)."""
+        units = self._walkers()
+        t = self.terrain()
+        if not units or t is None:
+            return ""
+        u = units[0]
+        seen = self._reach_of(u)
+        if seen is None:
+            return ""
+        rect = (x - e, y - e, x + e, y + e)
+        if t.any_in(seen, *rect):
+            return ""
+        b = self._blocker_on_way(u, x, y, seen, rect)
+        return f"behind the {self._blocker_words(b)}" if b else ""
+
+    def obstacle_at(self, x, y):
+        """The address of the gate (rocks) standing at (x, y), or None."""
+        for a, tid, name, ox, oy, z, hp in self.world.known_obstacles(lambda *_: True):
+            if abs(ox - x) < 8 and abs(oy - y) < 8:
+                return a
+        return None
+
+    def obstacle_health(self, a):
+        """Its health now, read from it (not from the last search, which may miss it); 0
+        when broken."""
+        if not a:
+            return 0.0
+        b = self.world.p.read(a + 0x1C0, 4)
+        return struct.unpack("<f", b)[0] if len(b) == 4 else 0.0
 
     def _square_path(self, c, r):
         """"no path" when your selected walkers have no way onto the square; "behind the
@@ -609,8 +648,22 @@ class MapCursor:
             self.say("Nothing picked", remember=False)
             return
         p = self.fog_view(p) if p.kind != W.KIND_OBJECTIVE else p
+        breaks = self.breaks_words(p, title)
         self._order_at_pick(vk, title)
-        self.track_order(units, p.x, p.y, self._place_name(p.x, p.y, p.name), title)
+        if breaks and units:
+            behind = self.behind_words(p.x, p.y, self.block_radius(p.name) + 64)
+            if behind:
+                # Sent all the same (the units walk as near as they get): said now, not
+                # only when they stop.
+                self.say_news(f"The {breaks} is {behind}: break that one first")
+        self.track_order(units, p.x, p.y, self._place_name(p.x, p.y, p.name), title, breaks)
+
+    def breaks_words(self, p, title):
+        """"Gate at s4" for an attack on a gate (rocks, a barricade): its breaking is told."""
+        if p is None or p.kind != W.KIND_OBSTACLE or not (title or "").lower().startswith("attack"):
+            return None
+        sq = self.square_of(p.x, p.y) if self.grid() else None
+        return f"{p.name}{' at ' + self.square_name(*sq) if sq else ''}"
 
     def pick_right_click(self):
         """] on the scanner's pick: the game's right click on it, followed."""
@@ -658,8 +711,10 @@ class MapCursor:
         where = self.square_name(*sq) if sq else self.where(x, y)
         return f"the {thing}, {where}" if thing else where
 
-    def track_order(self, units, x, y, place, title):
-        """Says when the ordered units get there, or stop short of it."""
+    def track_order(self, units, x, y, place, title, breaks=None):
+        """Says when the ordered units get there, or stop short of it. breaks: the words
+        for a gate (rocks) they are sent to attack ("Gate at s4"): followed till it breaks,
+        or they stop hitting it."""
         if not units:
             return
         self._order_token = getattr(self, "_order_token", 0) + 1
@@ -673,7 +728,10 @@ class MapCursor:
             still_since = None
             fighting = False
             last = {}
-            while time.time() - started < 180:
+            gate = self.obstacle_at(x, y) if breaks else None
+            hp0 = self.obstacle_health(gate)
+            hitting = False
+            while time.time() - started < (600 if breaks else 180):
                 time.sleep(0.25)
                 if token != self._order_token or not self.active:
                     log(f"ORDER {title} no longer followed ({'another order' if self.active else 'match over'})")
@@ -693,6 +751,21 @@ class MapCursor:
                 elif still_since is None:
                     still_since = time.time()
                 busy = any(u.busy for u in now)
+                if gate:
+                    hp = self.obstacle_health(gate)
+                    if hp <= 0:
+                        self.say_news(f"The {breaks} is broken")
+                        return
+                    if not hitting and (hp < hp0 - 0.5 or (near and busy and not moved)):
+                        hitting = True
+                        self.say_news(f"{self._who(now)} attacking the {breaks}, {hp:.0f} health")
+                        continue
+                    if hitting:
+                        if not busy and still_since and time.time() - still_since > 2:
+                            self.say_news(f"{self._who(now)} stopped attacking the {breaks}, "
+                                          f"{hp:.0f} health left")
+                            return
+                        continue
                 if len(near) == len(now) and (not busy or not moved) and time.time() - started > 0.5:
                     self.say_news(f"{self._who(now)} arrived at {place}")
                     return

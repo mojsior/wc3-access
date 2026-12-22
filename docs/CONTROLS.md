@@ -92,6 +92,8 @@ When what the game has selected is not yours (Home on a neutral hut or an enemy 
 
 After a move, attack or right click the mod says when your units get there ("Thrall arrived at aa9"), or where they stopped ("Thrall stopped 2 squares short of aa9"); an attack says when they start fighting. When the square cannot be walked to at all (a forest, a cliff, water), the stop says so and names the nearest square your units can reach: "Thrall stopped 3 squares short of ab14: no way there. Nearest square in reach: y13". A gate (door, rocks, barricade) still standing on the way is named instead: "Peon stopped 9 squares short of the Watch Tower, h9: the Gate at s4 is in the way. Attack it to break it"; the cursor says "behind the Gate at s4" for the squares it shuts off.
 
+Gates, doors, rocks and barricades (Neutral; in a campaign the gates the map wants broken also in Enemies) say their health and square: "Gate, objective, 500 health, south-east of B3, s4". One your selected units can't reach because another still stands in the way says "behind the Gate at s4"; so do the objective's towers and enemies behind it. "Attack the gate, key A" in its Enter menu is followed: "Peon attacking the Gate at s4, 500 health", then "The Gate at s4 is broken" or "Peon stopped attacking the Gate at s4, 438 health left". An attack on a gate behind another is told at once: "The Gate at h8 is behind the Gate at s4: break that one first".
+
 
 ## In a match: Enter menus
 

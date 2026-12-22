@@ -773,7 +773,7 @@ class Match(CardMenu, MapCursor):
             if cat == "Resources":
                 entries = [(f"{m.name}, {lab}", m, "Gold mines") for lab, m in self.base_states(things)]
             else:
-                entries = self.collect(cat)
+                entries = self.collect(cat, reach=False)
             for e in entries:
                 k = self._scan_key(cat, e)
                 if k is None or k in seen:
@@ -1916,7 +1916,9 @@ class Match(CardMenu, MapCursor):
         c = next((c for c in self.camps if e[1].addr in c["members"]), None)
         return math.hypot(c["x"] - self.main[0], c["y"] - self.main[1]) if c else e[1].dist(*self.main)
 
-    def collect(self, name):
+    def collect(self, name, reach=True):
+        """The scanner's entries of a category: [(label, thing, sub-list)]. reach: the way
+        there told for your selected walkers ("behind the Gate at s4"); not for the news."""
         if name == "Objectives":
             return self._objectives()
         things = self.world.snapshot()
@@ -1977,8 +1979,9 @@ class Match(CardMenu, MapCursor):
             # is now, through fog, the objectives' exception to the fog rule.
             obj = []
             for t, title in objective.values():
+                behind = self.behind_words(t.x, t.y) if reach else ""
                 obj.append((f"{self.named(t)}{self.health_words(t)}, objective, {title}, "
-                            f"{self.where(t.x, t.y)}", t, t.name))
+                            f"{self.where(t.x, t.y)}{', ' + behind if behind else ''}", t, t.name))
             obj.sort(key=lambda e: e[1].dist(*self.main))
             entries = obj + entries
         if name in ("Neutral", "Enemies"):
@@ -1994,7 +1997,15 @@ class Match(CardMenu, MapCursor):
                         continue
                     mark = "objective, "
                 t = W.Thing(0, tid, oname, W.NEUTRAL_PASSIVE, W.KIND_OBSTACLE, x, y, z, True)
-                obs.append((f"{oname}, {mark}{hp:.0f} health, {self.where(x, y)}", t, oname))
+                # Its square always (two gates "south-east of B3" told apart, the square the
+                # cursor's "behind the Gate at s4" names), and when your selection can't get
+                # to it for another gate standing.
+                sq = self.square_of(x, y) if self.grid() else None
+                at = f", {self.square_name(*sq)}" if sq else ""
+                r = self.block_radius(oname)
+                behind = self.behind_words(x, y, r + 64 if r else 200) if reach else ""
+                obs.append((f"{oname}, {mark}{hp:.0f} health, {self.where(x, y)}{at}"
+                            f"{', ' + behind if behind else ''}", t, oname))
             obs.sort(key=lambda e: e[1].dist(*self.main))
             entries += obs
         return entries

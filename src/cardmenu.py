@@ -999,7 +999,7 @@ class CardMenu:
         elif t.kind == W.KIND_OBSTACLE:
             # A gate or rocks: the attack order on it (a right click only walks there).
             acts.append((f"Attack the {t.name.lower()}, key A",
-                         lambda: self._order_at_pick(ord("A"), "Attack")))
+                         lambda: self.pick_order(ord("A"), "Attack")))
             smart = "Right click: move there"
         elif t.kind == W.KIND_ITEM:
             smart = "Pick it up (right click)"
@@ -2022,7 +2022,8 @@ class CardMenu:
                     units = []                # an objective with no place known
                 title = self.targeting
                 if self.click_pick(right=False) and units:
-                    self.track_order(units, p.x, p.y, self._place_name(p.x, p.y, p.name), title)
+                    self.track_order(units, p.x, p.y, self._place_name(p.x, p.y, p.name), title,
+                                     self.breaks_words(p, title))
             else:
                 self.say("Nothing picked", remember=False)
                 return True
