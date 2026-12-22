@@ -790,8 +790,8 @@ class Match(CardMenu, MapCursor):
                 lab = lab[len("Creeps, "):]
             text = lab or f"{self.named(t)}, {self.where(t.x, t.y)}"
             sq = self.square_of(t.x, t.y) if self.grid() else None
-            if sq:
-                text += f", {self.square_name(*sq)}"
+            if sq and not text.endswith(f", {self.square_name(*sq)}"):
+                text += f", {self.square_name(*sq)}"     # (a gate's label has it already)
             said.append(f"New in {cat}: {text}")
         if len(fresh) > 3:
             said.append(f"and {len(fresh) - 3} more new in the scanner")
