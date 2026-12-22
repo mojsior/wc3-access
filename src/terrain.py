@@ -113,9 +113,10 @@ class Terrain:
 
     TREE_CELLS = (-2, -1, 0, 1)    # a tree blocks the 4 x 4 cells (128 units) around it
 
-    def reach(self, x, y, trees=()):
+    def reach(self, x, y, trees=(), blocks=()):
         """The cells a walker at (x, y) can get to over walkable ground, the trees
-        (x, y) blocking theirs: a bytearray of gw * gh (1: in reach), or None."""
+        (x, y) blocking theirs, and blocks (x, y, radius: a gate, rocks) the round about
+        them: a bytearray of gw * gh (1: in reach), or None."""
         if self.grid is None:
             return None
         gw, gh = self.gw, self.gh
@@ -126,6 +127,13 @@ class Terrain:
                 for dx in self.TREE_CELLS:
                     gx, gy = cx + dx, cy + dy
                     if 0 <= gx < gw and 0 <= gy < gh:
+                        free[gy * gw + gx] = 0
+        for bx, by, br in blocks:
+            cx, cy = int((bx - self.x0) // CELL), int((by - self.y0) // CELL)
+            n = int(br // CELL) + 1
+            for gy in range(max(0, cy - n), min(gh, cy + n + 1)):
+                for gx in range(max(0, cx - n), min(gw, cx + n + 1)):
+                    if ((gx - cx) ** 2 + (gy - cy) ** 2) * CELL * CELL <= br * br:
                         free[gy * gw + gx] = 0
         sx, sy = int((x - self.x0) // CELL), int((y - self.y0) // CELL)
         if not (0 <= sx < gw and 0 <= sy < gh):

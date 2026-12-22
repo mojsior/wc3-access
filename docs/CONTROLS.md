@@ -90,7 +90,7 @@ Orders go to the cursor:
 
 When what the game has selected is not yours (Home on a neutral hut or an enemy selects it), the orders are not given: the mod says what is selected. F1, the game's own key, selects your hero again.
 
-After a move, attack or right click the mod says when your units get there ("Thrall arrived at aa9"), or where they stopped ("Thrall stopped 2 squares short of aa9"); an attack says when they start fighting. When the square cannot be walked to at all (a forest, a cliff, water), the stop says so and names the nearest square your units can reach: "Thrall stopped 3 squares short of ab14: no way there. Nearest square in reach: y13".
+After a move, attack or right click the mod says when your units get there ("Thrall arrived at aa9"), or where they stopped ("Thrall stopped 2 squares short of aa9"); an attack says when they start fighting. When the square cannot be walked to at all (a forest, a cliff, water), the stop says so and names the nearest square your units can reach: "Thrall stopped 3 squares short of ab14: no way there. Nearest square in reach: y13". A gate (door, rocks, barricade) still standing on the way is named instead: "Peon stopped 9 squares short of the Watch Tower, h9: the Gate at s4 is in the way. Attack it to break it"; the cursor says "behind the Gate at s4" for the squares it shuts off.
 
 
 ## In a match: Enter menus

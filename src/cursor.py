@@ -367,7 +367,7 @@ class MapCursor:
                  "ally" if groups.get("allies") else
                  "resource" if groups.get("mines") else None)
         try:
-            path = "" if self._square_in_reach(c, r) is not False else "no path"
+            path = self._square_path(c, r)
         except Exception as e:
             log(f"CURSOR reach check failed: {e!r}")
             path = ""
@@ -400,21 +400,83 @@ class MapCursor:
             return []
         return units
 
-    def _reach_of(self, u):
-        """The ground u can walk to (Terrain.reach). Kept while u stays inside it and no
-        tree falls: whoever stands in that ground reaches all of it, so a walk does not
-        call for a new search."""
+    # How far round a gate, a door, rocks or a barricade the way is shut while it stands
+    # (world units; a gate fills the gap it is built in: Departures' gates need 288 to shut
+    # their gaps, and the nearest ground then is where the game stops a unit sent past).
+    BLOCK_RADIUS = (("Gate", 320), ("Door", 320), ("Rock Chunks", 160), ("Barricade", 160))
+
+    def _blockers(self, u=None):
+        """The gates, doors, rocks and barricades standing now: [(addr, name, x, y, radius)].
+        Not one u stands at (attacking it: the way is open on its side)."""
+        out = []
+        for a, tid, name, x, y, z, hp in self.world.known_obstacles(lambda *_: True):
+            r = next((v for k, v in self.BLOCK_RADIUS if k in name), 0)
+            if r and not (u is not None and math.hypot(u.x - x, u.y - y) < r + 48):
+                out.append((a, name, x, y, r))
+        return out
+
+    def _reach_of(self, u, blocked=True):
+        """The ground u can walk to (Terrain.reach), the gates and rocks still standing
+        shutting their ways (blocked=False: as if they were broken). Kept while u stays
+        inside it, no tree falls and no gate breaks: whoever stands in that ground reaches
+        all of it, so a walk does not call for a new search."""
         t = self.terrain()
         if t is None or not self.grid():
             return None
         trees = list(self.world.trees.values())
-        c = getattr(self, "_reach_cache", None)
-        if c and c[0] is t and c[1] == len(trees) and t.has(c[2], u.x, u.y):
+        blocks = self._blockers(u) if blocked else []
+        key = (len(trees), tuple(sorted(b[0] for b in blocks)))
+        cache = self.__dict__.setdefault("_reach_caches", {})
+        c = cache.get(blocked)
+        if c and c[0] is t and c[1] == key and t.has(c[2], u.x, u.y):
             return c[2]
-        seen = t.reach(u.x, u.y, [(v[1], v[2]) for v in trees])
+        seen = t.reach(u.x, u.y, [(v[1], v[2]) for v in trees], [(b[2], b[3], b[4]) for b in blocks])
         if seen is not None:
-            self._reach_cache = (t, len(trees), seen)
+            cache[blocked] = (t, key, seen)
         return seen
+
+    def _blocker_on_way(self, u, x, y, seen, rect=None):
+        """The gate (or rocks) that shuts u's way to (x, y), or to the rect (left, bottom,
+        right, top): the way is open with it broken, and it stands at the edge of the ground
+        u reaches now (of several, the one most on the way). (addr, name, x, y, radius)."""
+        t = self.terrain()
+        open_ = self._reach_of(u, blocked=False)
+        if open_ is None or seen is None:
+            return None
+        if rect:
+            if not t.any_in(open_, *rect):
+                return None
+        else:
+            near = t.nearest_in(open_, x, y)
+            if not near or math.hypot(near[0] - x, near[1] - y) > 160:
+                return None
+        best = None
+        for b in self._blockers(u):
+            e = b[4] + 64
+            if not t.any_in(seen, b[2] - e, b[3] - e, b[2] + e, b[3] + e):
+                continue
+            d = math.hypot(u.x - b[2], u.y - b[3]) + math.hypot(x - b[2], y - b[3])
+            if best is None or d < best[0]:
+                best = (d, b)
+        return best[1] if best else None
+
+    def _blocker_words(self, b):
+        sq = self.square_of(b[2], b[3])
+        return f"{b[1]}{' at ' + self.square_name(*sq) if sq else ''}"
+
+    def _square_path(self, c, r):
+        """"no path" when your selected walkers have no way onto the square; "behind the
+        Gate at s4" when only a gate (rocks, a barricade) still standing shuts it; "" else."""
+        if self._square_in_reach(c, r) is not False:
+            return ""
+        units = self._walkers()
+        if units:
+            x0, y0, x1, y1 = self.square_rect(c, r)
+            b = self._blocker_on_way(units[0], (x0 + x1) / 2, (y0 + y1) / 2,
+                                     self._reach_of(units[0]), (x0, y0, x1, y1))
+            if b:
+                return f"behind the {self._blocker_words(b)}"
+        return "no path"
 
     def _square_in_reach(self, c, r):
         """False when your selected walkers have no way onto the square (a wood, a cliff
@@ -673,6 +735,9 @@ class MapCursor:
         near = t.nearest_in(seen, x, y)
         if near and math.hypot(near[0] - x, near[1] - y) <= 160:
             return ""                     # a way there: something else stopped it
+        b = self._blocker_on_way(u, x, y, seen)
+        if b:
+            return f": the {self._blocker_words(b)} is in the way. Attack it to break it"
         if not near:
             return ": no way there"
         sq = self.square_of(*near)
