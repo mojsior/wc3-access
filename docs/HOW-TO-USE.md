@@ -152,13 +152,13 @@ In a mission:
 
 - The Objectives category in the scanner lists every open objective at its own place on the map, even through the fog. End moves the camera there; Enter reads all of the quest's objectives.
 - When an objective has several places (four obelisks, six altars), its entry is at the next one. The Places subcategory (Shift+Page Down) lists them all, with their squares, the ones you have not been to yet first.
-- After loading a saved game, the main quests the mission opens with come from the map file: the game told them before the mod could hear it.
+- After loading a saved game, the mod reads the game's own quest log: the quests told before, which are completed and which objectives are done.
 - Something to build or train says "at your base". Conditions like "Arthas must survive" have no place.
 - Ctrl+F7 reads your open objectives; Ctrl+Shift+F7 reads all of them.
 - Quest messages and dialogue are spoken as they appear.
 - Allies are in their own Allies category, never among the enemies.
 
-The first time you start a mission, WC3 Access reads the campaign maps from your own game install to learn their quests. This takes about 20 seconds, once. Start WC3 Access before the mission: after loading a saved game, quests told before the save are not known.
+The first time you start a mission, WC3 Access reads the campaign maps from your own game install to learn their quests. This takes about 20 seconds, once (and again after an update of WC3 Access that changes what it learns).
 
 
 ## Troubleshooting

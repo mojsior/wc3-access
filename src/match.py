@@ -1162,12 +1162,31 @@ class Match(CardMenu, MapCursor):
             log(f"CAMPAIGN recover failed: {e!r}")
         if got:
             log(f"CAMPAIGN quests back from {got}: {len(self.campaign.objectives())} known")
-        if not self.fresh_start():
+        if self._quests_from_game():
+            # The game's own quest log: what it told, what is done, whatever the mod heard.
+            log(f"CAMPAIGN the game's quest log read: {len(self.campaign.objectives())} quests told")
+        elif not self.fresh_start():
             # Not a new start, and still no quest: the main quests from the map file.
             n = self.campaign.assume_main()
             if n:
                 log(f"CAMPAIGN {n} main quest{'s' if n != 1 else ''} assumed from the map file")
         self._quest_saved = None
+
+    def _quests_from_game(self):
+        """The game's own quest log (World.quest_log) into the campaign's quests: when the
+        map is told, then every few seconds, so what the mod did not hear (a saved game
+        loaded, the mod started late, a message missed) is right. How many of the map's
+        quests the log holds (0: not read)."""
+        if self.campaign.map is None:
+            return 0
+        try:
+            found, changed = self.campaign.from_game(*self.world.quest_log())
+        except Exception as e:
+            log(f"CAMPAIGN quest log not read: {e!r}")
+            return 0
+        if changed:
+            log(f"CAMPAIGN from the game's quest log: {'; '.join(changed)}")
+        return found
 
     def _quests_save(self):
         """The quest state, for this game, when it changed (read back after a restart)."""
@@ -1307,6 +1326,10 @@ class Match(CardMenu, MapCursor):
                     if not self.world.dest_names and self.campaign.dest_names:
                         self.world.dest_names = self.campaign.dest_names
                     self._pathing_check()
+                    if self._identified is not None and self.campaign.map_key == self._identified \
+                            and time.time() - getattr(self, "_quest_log_at", 0.0) >= 5:
+                        self._quest_log_at = time.time()
+                        self._quests_from_game()
                     self._quests_save()
                     if time.time() - getattr(self, "_scan_news_at", 0.0) >= 2.0:
                         self._scan_news_at = time.time()

@@ -48,6 +48,17 @@ UNIT_MANA = 0x7b0
 # game is paused, its F10 menu open in a game against the computer). A saved game loaded
 # goes on from the time it was saved.
 GAME_TIME = 0x3023cf0
+# The game's quest log (what F9 shows): a quest (CreateQuest) at exe+QUEST_VT, 0xd0 long:
+# +0x58 flags (1 completed; 8 failed, as far as known; of 2, 4 and 0x10 one is required, one
+# discovered and one enabled: a main quest told is 0x16, completed 0x17), +0x78 its title,
+# +0x90 its description, +0xa8 its icon. An objective (QuestCreateItem) at exe+QITEM_VT:
+# +0x58 1 when done, +0x60 its text. A text is a small object (exe+JSTR_VT) whose +0x10
+# points to the string's node (exe+JSTR_NODE_VT), the characters (UTF-8) at the node's +0x38.
+# An objective does not point to its quest: told by its text.
+QUEST_VT = 0x277b7b8
+QITEM_VT = 0x277b588
+JSTR_VT = 0x230d3f0
+JSTR_NODE_VT = 0x230d340
 
 NEUTRAL_HOSTILE, NEUTRAL_PASSIVE = 24, 27
 KIND_GROUND, KIND_AIR, KIND_BUILDING, KIND_ITEM = 2, 4, 8, 0xFFFFFFFF
@@ -163,6 +174,8 @@ class World:
         self.life = {}               # a unit's ids (its +0x2a0) -> its health object (LIFE_VT)
         self.life_regions = set()    # the areas that held health objects
         self.life_most = {}          # type id -> the most health of that kind, as last read
+        self.quest_objs = []         # the game's quests and their objectives (QUEST_VT,
+        self.qitem_objs = []         # QITEM_VT), as the last full search found them
 
     # ------------------------------------------------------------ searching
     def _search(self, regions, extras=None):
@@ -176,11 +189,15 @@ class World:
             cvt = self.p.base + CAM_VT
             gvt = self.p.base + GLUE_VT
             rvt = self.p.base + RECT_VT
-            want += [fvt, cvt, gvt, rvt]
+            qvt = self.p.base + QUEST_VT
+            ivt = self.p.base + QITEM_VT
+            want += [fvt, cvt, gvt, rvt, qvt, ivt]
             extras.setdefault("fonts", [])
             extras.setdefault("cams", [])
             extras.setdefault("glue", [])
             extras.setdefault("rects", [])
+            extras.setdefault("quests", [])
+            extras.setdefault("qitems", [])
         lvt = self.p.base + LIFE_VT
         want.append(lvt)
         want = np.array(want, dtype=np.uint64)
@@ -240,8 +257,9 @@ class World:
                                               (struct.unpack_from("<I", d, 0x4c)[0] & 0x8000) == 0))
                             hit = True
                     elif extras is not None:
-                        extras["fonts" if v == fvt else "cams" if v == cvt
-                               else "rects" if v == rvt else "glue"].append(addr)
+                        extras["fonts" if v == fvt else "cams" if v == cvt else "rects" if v == rvt
+                               else "quests" if v == qvt else "qitems" if v == ivt
+                               else "glue"].append(addr)
                 if not self.hurry:
                     time.sleep(0)
             if hit:
@@ -357,6 +375,8 @@ class World:
                     break
         self.glue_regions = gr
         self.cam_candidates = list(extras["cams"])
+        self.quest_objs = list(extras["quests"])
+        self.qitem_objs = list(extras["qitems"])
         if not self.camera_ok():
             self._find_camera(extras["cams"])
         self._find_map_rect(extras["rects"], found)
@@ -556,6 +576,44 @@ class World:
         if d[3] & 0x80 or not (1 <= most < 1e6) or most == 2048 or not (0 <= now <= most * 1.01):
             return None                   # -0.0, no most or a speed's: not health
         return now, most
+
+    def quest_log(self):
+        """The game's own quest log, read from its quest objects (found by the last full
+        search): ([(title, description, flags, ids)], [(objective text, done, ids)]). ids:
+        the object's handle number (a newer object has a higher one)."""
+        base = self.p.base
+        quests, items = [], []
+        for a in list(self.quest_objs):
+            d = self.p.read(a, 0xc0)
+            if len(d) < 0xc0 or struct.unpack_from("<Q", d, 0)[0] != base + QUEST_VT \
+                    or struct.unpack_from("<Q", d, 0x20)[0] != base + UNIT_VT:
+                continue
+            title = self._jass_text(d, 0x78, 300)
+            if title:
+                quests.append((title, self._jass_text(d, 0x90, 2000) or "",
+                               struct.unpack_from("<I", d, 0x58)[0], struct.unpack_from("<I", d, 0x18)[0]))
+        for a in list(self.qitem_objs):
+            d = self.p.read(a, 0x78)
+            if len(d) < 0x78 or struct.unpack_from("<Q", d, 0)[0] != base + QITEM_VT \
+                    or struct.unpack_from("<Q", d, 0x20)[0] != base + UNIT_VT:
+                continue
+            text = self._jass_text(d, 0x60, 600)
+            if text:
+                items.append((text, bool(struct.unpack_from("<I", d, 0x58)[0] & 1),
+                              struct.unpack_from("<I", d, 0x18)[0]))
+        return quests, items
+
+    def _jass_text(self, d, o, most):
+        """A text the object d holds at o (see JSTR_VT), or None."""
+        if struct.unpack_from("<Q", d, o)[0] != self.p.base + JSTR_VT:
+            return None
+        node = struct.unpack_from("<Q", d, o + 0x10)[0]
+        if not node:
+            return ""
+        n = self.p.read(node, 0x40)
+        if len(n) < 0x40 or struct.unpack_from("<Q", n, 0)[0] != self.p.base + JSTR_NODE_VT:
+            return None
+        return self.p.cstr(struct.unpack_from("<Q", n, 0x38)[0], most)
 
     def game_ms(self):
         """The game's clock (GAME_TIME): milliseconds of play since the map began, or None."""

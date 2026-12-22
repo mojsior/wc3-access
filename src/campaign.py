@@ -1220,6 +1220,75 @@ class Campaign:
                 q.assumed = v.get("a", False)
                 self.quests[k] = q
 
+    def from_game(self, quests, items):
+        """The quest log as the game holds it (World.quest_log): this map's quests, found by
+        their titles, told, done or failed as the game has them, and their objectives done
+        or not, found by their texts (a number in them may have changed: "2 of 5"). What
+        the game told before the mod could hear it (a saved game loaded) is then known.
+        (found, [what changed]): found, how many of the map's quests the game's log holds."""
+        def pattern(t):
+            return re.sub(r"\d+", "#", norm(t))
+        with self.lock:
+            if self.map is None:
+                return 0, []
+            got = {}
+            for title, desc, flags, ids in quests:
+                k = norm(title)
+                if k not in got or ids > got[k][2]:
+                    got[k] = (flags, desc, ids)       # the newest, if one is there twice
+            found, changed = 0, []
+            for key, info in self.map["quests"].items():
+                g = got.get(norm(info["title"]))
+                if g is None:
+                    continue
+                found += 1
+                flags = g[0]
+                # Of the bits 2, 4 and 0x10 one says required, one discovered, one enabled
+                # (which is which is not known): a quest is told (and shown) when the ones
+                # it should have are all there. The script says whether it is required.
+                known = bin(flags & 0x16).count("1") >= (3 if info.get("required") else 2)
+                done, failed = bool(flags & 1), bool(flags & 8)
+                q = self.quests.get(key)
+                if q is None:
+                    if not known:
+                        continue
+                    q = self._quest(key)
+                if (q.known, q.done, q.failed) != (known, done, failed):
+                    changed.append(f"{q.title}: {'told' if known else 'not told'}"
+                                   f"{', done' if done else ''}{', failed' if failed else ''}")
+                q.known, q.done, q.failed = known, done, failed
+                q.assumed = False
+                if g[1] and known:
+                    q.desc = g[1]
+            # The objectives, by their text: the map's own (as the script makes them and
+            # changes their text), and the ones known now.
+            where = {}
+            for tree in (self.map.get("funcs") or {}).values():
+                for op in flat(tree):
+                    if op[0] == "item":
+                        where.setdefault(pattern(op[3]), set()).add((op[1], op[2]))
+            for q in self.quests.values():
+                for ik, (t, _) in q.items.items():
+                    where.setdefault(pattern(t), set()).add((q.key, ik))
+            for tree in (self.map.get("funcs") or {}).values():
+                for op in flat(tree):
+                    if op[0] == "itext":
+                        owners = {h for hs in where.values() for h in hs if h[1] == op[1]}
+                        where.setdefault(pattern(op[2]), set()).update(owners)
+            for text, done, ids in items:
+                hits = where.get(pattern(text))
+                if not hits or len({h[1] for h in hits}) != 1:
+                    continue                  # not this map's, or two objectives read alike
+                qk, ik = next(iter(hits))
+                q = self.quests.get(qk)
+                if q is None or not q.known:
+                    continue
+                cur = q.items.get(ik)
+                if cur is None or cur[1] != done:
+                    changed.append(f"{text}: {'done' if done else 'not done'}")
+                q.items[ik] = [text, done]
+            return found, changed
+
     def on_message(self, text):
         """A message the game showed; quest messages update the quests."""
         n = norm(text)
